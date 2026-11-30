@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import { SnapshotPager, boundText } from "../../src/core/result.js";
+
+const binding = {
+  ownerId: "owner",
+  worktreeRoot: "/repo",
+  action: "references",
+  generation: 3,
+  inputHash: "abc",
+};
+
+describe("SnapshotPager", () => {
+  it("creates an unpredictable cursor and pages deterministically", () => {
+    const pager = new SnapshotPager();
+    const pagination = pager.create(binding, ["a", "b", "c"], 1);
+    expect(pagination).not.toBe("too_large");
+    if (pagination === "too_large") return;
+    expect(pagination.cursor).toMatch(/^[A-Za-z0-9_-]{20,}$/);
+    const page = pager.page(pagination.cursor!, binding, 1);
+    expect(page).toMatchObject({ status: "ok", items: ["b"], truncated: true });
+    const last = pager.page(page.nextCursor!, binding, 1);
+    expect(last).toMatchObject({ status: "ok", items: ["c"], truncated: false });
+    expect(last.nextCursor).toBeUndefined();
+  });
+
+  it("rejects cross-owner and stale generations", () => {
+    const pager = new SnapshotPager();
+    const pagination = pager.create(binding, ["a", "b"], 1);
+    if (pagination === "too_large") throw new Error("unexpected");
+    expect(pager.page(pagination.cursor!, { ...binding, ownerId: "other" }, 1)).toMatchObject({ status: "denied" });
+    expect(pager.peek(pagination.cursor!)).toMatchObject({ generation: 3 });
+  });
+
+  it("expires snapshots", () => {
+    let now = 1_000;
+    const pager = new SnapshotPager({ now: () => now, ttlMs: 100 });
+    const pagination = pager.create(binding, ["a", "b"], 1);
+    if (pagination === "too_large") throw new Error("unexpected");
+    now = 1_101;
+    expect(pager.page(pagination.cursor!, binding, 1)).toMatchObject({ status: "stale" });
+  });
+
+  it("checks external target validity", () => {
+    const pager = new SnapshotPager();
+    const pagination = pager.create(binding, ["a", "b"], 1);
+    if (pagination === "too_large") throw new Error("unexpected");
+    expect(pager.page(pagination.cursor!, binding, 1, () => false)).toMatchObject({ status: "stale" });
+  });
+
+  it("caps snapshots and rejects oversized payloads", () => {
+    const pager = new SnapshotPager({ maxSnapshots: 2 });
+    pager.create(binding, ["a", "b"], 1);
+    pager.create(binding, ["c", "d"], 1);
+    pager.create(binding, ["e", "f"], 1);
+    expect(pager.size()).toBe(2);
+    const huge = new SnapshotPager({ maxSnapshotBytes: 10 });
+    expect(huge.create(binding, ["a".repeat(100)], 0)).toBe("too_large");
+  });
+});
+
+describe("boundText", () => {
+  it("keeps UTF-16 surrogate pairs intact", () => {
+    const result = boundText("😀".repeat(100), 20);
+    expect(result.truncated).toBe(true);
+    expect(result.text).toContain("[truncated]");
+    expect(result.text).not.toContain("\uFFFD");
+  });
+});

@@ -66,7 +66,9 @@ export class ProtocolClient {
   private readonly connection: MessageConnection;
   private readonly handlers: ProtocolHandlers;
   private readonly defaultTimeoutMs: number;
+  private readonly pendingRequests = new Set<(error: ProtocolError) => void>();
   private disposed = false;
+  private closed = false;
 
   private constructor(connection: MessageConnection, options: ProtocolClientOptions) {
     this.connection = connection;
@@ -74,6 +76,10 @@ export class ProtocolClient {
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.registerServerHandlers();
     this.registerNotifications();
+    this.connection.onClose(() => {
+      this.closed = true;
+      this.rejectPending(new ProtocolError("E_PROTOCOL", "connection closed"));
+    });
   }
 
   static connect(input: Readable, output: Writable, options: ProtocolClientOptions = {}): ProtocolClient {
@@ -99,10 +105,19 @@ export class ProtocolClient {
     };
     const fail = (error: ProtocolError): void => {
       if (settled) return;
-      source.cancel();
+      if (!this.closed && !this.disposed) {
+        try {
+          source.cancel();
+        } catch {
+          // 连接已关闭时取消通知无法写出，忽略。
+        }
+      }
       finish();
+      this.pendingRequests.delete(closeHandler);
       reject(error);
     };
+    const closeHandler = (error: ProtocolError): void => fail(error);
+    this.pendingRequests.add(closeHandler);
     const onAbort = (): void => fail(new ProtocolError("E_CANCELLED", `request cancelled: ${method}`));
     const timer = setTimeout(
       () => fail(new ProtocolError("E_TIMEOUT", `request timed out: ${method}`, true)),
@@ -120,11 +135,13 @@ export class ProtocolClient {
       (result) => {
         if (settled) return;
         finish();
+        this.pendingRequests.delete(closeHandler);
         resolve(result as R);
       },
       (error: unknown) => {
         if (settled) return;
         finish();
+        this.pendingRequests.delete(closeHandler);
         reject(mapServerError(error));
       },
     );
@@ -149,7 +166,13 @@ export class ProtocolClient {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.rejectPending(new ProtocolError("E_DISPOSED", "protocol client disposed"));
     this.connection.dispose();
+  }
+
+  private rejectPending(error: ProtocolError): void {
+    for (const reject of this.pendingRequests) reject(error);
+    this.pendingRequests.clear();
   }
 
   private registerNotifications(): void {

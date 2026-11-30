@@ -1,0 +1,206 @@
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { mergeConfig, parseUserConfig } from "../../src/config.js";
+import { toFileUri } from "../../src/core/paths.js";
+import { QueryService, type QueryContext } from "../../src/core/query.js";
+import { ServerManager } from "../../src/core/server-manager.js";
+
+const fakeServer = fileURLToPath(new URL("../fixtures/fake-lsp-server.mjs", import.meta.url));
+const temporary: string[] = [];
+const managers: ServerManager[] = [];
+
+interface Harness {
+  root: string;
+  file: string;
+  query: QueryService;
+  context: QueryContext;
+  manager: ServerManager;
+}
+
+async function setup(fileContent: string): Promise<Harness> {
+  const created = await mkdtemp(join(tmpdir(), "pi-lsp-query-"));
+  const root = await realpath(created);
+  temporary.push(created);
+  await mkdir(join(root, "src"), { recursive: true });
+  await writeFile(join(root, "tsconfig.json"), "{}");
+  const file = join(root, "src", "main.ts");
+  await writeFile(file, fileContent);
+  const manager = new ServerManager({
+    ownerId: "test",
+    agentDir: root,
+    startupTimeoutMs: 3_000,
+    maxActive: 1,
+    idleTimeoutMs: 0,
+    idleCheckMs: 0,
+    env: { PATH: process.env.PATH, HOME: process.env.HOME },
+  });
+  managers.push(manager);
+  const context: QueryContext = {
+    ownerId: "test",
+    worktreeRoot: root,
+    agentDir: root,
+    config: mergeConfig({}, {}, root),
+    trusted: true,
+  };
+  return { root, file, query: new QueryService(manager), context, manager };
+}
+
+function configure(harness: Harness, env: Record<string, string>): void {
+  const user = parseUserConfig(
+    { servers: { typescript: { command: [process.execPath, fakeServer], env } } },
+    "/tmp/lsp.json",
+  ).config;
+  harness.context.config = mergeConfig(user, {}, harness.root);
+}
+
+function location(file: string, line: number, character: number): unknown {
+  return {
+    uri: toFileUri(file),
+    range: { start: { line, character }, end: { line, character: character + 1 } },
+  };
+}
+
+afterEach(async () => {
+  await Promise.all(managers.splice(0).map((manager) => manager.dispose()));
+  await Promise.all(temporary.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+describe("QueryService", () => {
+  it("returns definition locations as 1-based code point positions", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, { FAKE_DEFINITION: JSON.stringify([location(harness.file, 0, 6)]) });
+    const result = await harness.query.execute(
+      { action: "definition", file: "src/main.ts", line: 1, column: 7 },
+      harness.context,
+    );
+    expect(result.status).toBe("ok");
+    expect(result.content).toBe("src/main.ts:1:7");
+  });
+
+  it("converts UTF-16 target columns on the input file", async () => {
+    const harness = await setup("const 😀 = 1;\n");
+    configure(harness, {
+      FAKE_DEFINITION: JSON.stringify([
+        { uri: toFileUri(harness.file), range: { start: { line: 0, character: 8 }, end: { line: 0, character: 9 } } },
+      ]),
+    });
+    const result = await harness.query.execute(
+      { action: "definition", file: "src/main.ts", line: 1, column: 7 },
+      harness.context,
+    );
+    expect(result.content).toBe("src/main.ts:1:8");
+  });
+
+  it("paginates large reference lists and pages with a cursor", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, {
+      FAKE_REFERENCES: JSON.stringify([
+        location(harness.file, 0, 0),
+        location(harness.file, 0, 6),
+        location(harness.file, 0, 12),
+      ]),
+    });
+    const first = await harness.query.execute(
+      { action: "references", file: "src/main.ts", line: 1, column: 7, limit: 2 },
+      harness.context,
+    );
+    expect(first.status).toBe("partial");
+    expect(first.nextCursor).toBeDefined();
+    const cursor = first.nextCursor;
+    if (cursor === undefined) throw new Error("expected a cursor");
+    const second = await harness.query.execute({ action: "page", cursor, limit: 2 }, harness.context);
+    expect(second.status).toBe("ok");
+    expect(second.content).toContain("src/main.ts:1:13");
+    expect(second.nextCursor).toBeUndefined();
+  });
+
+  it("invalidates cursors after a server reload", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, {
+      FAKE_REFERENCES: JSON.stringify([location(harness.file, 0, 0), location(harness.file, 0, 6)]),
+    });
+    const first = await harness.query.execute(
+      { action: "references", file: "src/main.ts", line: 1, column: 7, limit: 1 },
+      harness.context,
+    );
+    expect(first.nextCursor).toBeDefined();
+    const reload = await harness.query.execute({ action: "reload", file: "src/main.ts" }, harness.context);
+    expect(reload.status).toBe("ok");
+    const cursor = first.nextCursor;
+    if (cursor === undefined) throw new Error("expected a cursor");
+    const page = await harness.query.execute({ action: "page", cursor, limit: 1 }, harness.context);
+    expect(page.status).toBe("stale");
+  });
+
+  it("bounds hover output", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, {
+      FAKE_HOVER: JSON.stringify({ contents: { kind: "markdown", value: "x".repeat(4000) } }),
+    });
+    const result = await harness.query.execute(
+      { action: "hover", file: "src/main.ts", line: 1, column: 7 },
+      harness.context,
+    );
+    expect(result.status).toBe("partial");
+    expect(result.truncated).toBe(true);
+    expect(result.content.length).toBeLessThan(3_000);
+  });
+
+  it("returns document symbols", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, {
+      FAKE_SYMBOLS: JSON.stringify([
+        {
+          name: "value",
+          kind: 13,
+          range: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } },
+          selectionRange: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } },
+        },
+      ]),
+    });
+    const result = await harness.query.execute({ action: "document_symbols", file: "src/main.ts" }, harness.context);
+    expect(result.status).toBe("ok");
+    expect(result.content).toContain("value [variable] src/main.ts:1:7");
+  });
+
+  it("pulls diagnostics and keeps freshness", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, {
+      FAKE_CAPS: JSON.stringify({ diagnosticProvider: { identifier: "fake" } }),
+      FAKE_DIAGNOSTICS: JSON.stringify([
+        {
+          range: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } },
+          severity: 1,
+          source: "fake",
+          message: "bad value",
+        },
+      ]),
+    });
+    const result = await harness.query.execute({ action: "diagnostics", file: "src/main.ts" }, harness.context);
+    expect(result.status).toBe("ok");
+    expect(result.freshness).toBe("fresh");
+    expect(result.content).toContain("src/main.ts:1:7 error fake: bad value");
+  });
+
+  it("does not report a clean result without a diagnostic record", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, {});
+    const result = await harness.query.execute({ action: "diagnostics", file: "src/main.ts" }, harness.context);
+    expect(result.status).toBe("pending");
+    expect(result.content).toContain("not necessarily clean");
+  });
+
+  it("reports unsupported file types and missing files", async () => {
+    const harness = await setup("x\n");
+    await writeFile(join(harness.root, "a.xyz"), "x");
+    expect(
+      await harness.query.execute({ action: "definition", file: "a.xyz", line: 1, column: 1 }, harness.context),
+    ).toMatchObject({ status: "unsupported" });
+    expect(
+      await harness.query.execute({ action: "definition", file: "missing.ts", line: 1, column: 1 }, harness.context),
+    ).toMatchObject({ status: "error" });
+  });
+});

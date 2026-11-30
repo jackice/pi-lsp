@@ -1,0 +1,32 @@
+{
+  "model": "gpt-6-luna",
+  "toolNames": [
+    "read",
+    "bash",
+    "edit",
+    "write",
+    "lsp"
+  ],
+  "tools": [
+    {
+      "name": "read",
+      "bytes": 787
+    },
+    {
+      "name": "bash",
+      "bytes": 611
+    },
+    {
+      "name": "edit",
+      "bytes": 1238
+    },
+    {
+      "name": "write",
+      "bytes": 460
+    },
+    {
+      "name": "lsp",
+      "bytes": 1002
+    }
+  ]
+}

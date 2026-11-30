@@ -1,0 +1,178 @@
+import { describe, expect, it } from "vitest";
+import { DiagnosticStore, type DiagnosticClient } from "../../src/core/diagnostics.js";
+import { ProtocolError } from "../../src/protocol/client.js";
+
+interface Call {
+  method: string;
+  params: unknown;
+}
+
+function client(responses: unknown[]): { client: DiagnosticClient; calls: Call[] } {
+  const calls: Call[] = [];
+  return {
+    calls,
+    client: {
+      request: async <R>(method: string, params: unknown): Promise<R> => {
+        calls.push({ method, params });
+        const next = responses.shift();
+        if (next instanceof Error) throw next;
+        return next as R;
+      },
+    },
+  };
+}
+
+const tracked = new Map([["file:///a.ts", { version: 2, hash: "h2" }]]);
+
+function store(diagnosticClient: DiagnosticClient, capabilities: Record<string, unknown> = {}): DiagnosticStore {
+  return new DiagnosticStore({
+    client: diagnosticClient,
+    generation: 1,
+    capabilities,
+    isTracked: (uri) => tracked.get(uri),
+  });
+}
+
+const diagnostic = {
+  range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } },
+  severity: 1,
+  code: "E1",
+  source: "ts",
+  message: "bad",
+};
+
+describe("DiagnosticStore push", () => {
+  it("marks matching versions fresh and missing versions unverified", () => {
+    const { client: fake } = client([]);
+    const diagnostics = store(fake);
+    expect(diagnostics.acceptPush({ uri: "file:///a.ts", version: 2, diagnostics: [diagnostic] })).toEqual({
+      accepted: true,
+      freshness: "fresh",
+    });
+    expect(diagnostics.get("file:///a.ts")?.freshness).toBe("fresh");
+    expect(diagnostics.acceptPush({ uri: "file:///a.ts", diagnostics: [] })).toEqual({
+      accepted: true,
+      freshness: "unverified",
+    });
+    expect(diagnostics.get("file:///a.ts")?.freshness).toBe("unverified");
+  });
+
+  it("discards stale, future and untracked pushes", () => {
+    const { client: fake } = client([]);
+    const diagnostics = store(fake);
+    expect(diagnostics.acceptPush({ uri: "file:///a.ts", version: 1, diagnostics: [] })).toMatchObject({
+      accepted: false,
+      reason: "stale version",
+    });
+    expect(diagnostics.acceptPush({ uri: "file:///a.ts", version: 3, diagnostics: [] })).toMatchObject({
+      accepted: false,
+      reason: "future version",
+    });
+    expect(diagnostics.acceptPush({ uri: "file:///b.ts", version: 1, diagnostics: [] })).toMatchObject({
+      accepted: false,
+    });
+    expect(diagnostics.get("file:///a.ts")).toBeUndefined();
+  });
+
+  it("limits per-URI count and byte size and reports truncation", () => {
+    const { client: fake } = client([]);
+    const diagnostics = new DiagnosticStore({
+      client: fake,
+      generation: 1,
+      capabilities: {},
+      isTracked: (uri) => tracked.get(uri),
+      limits: { maxPerUri: 2, maxBytesPerUri: 500 },
+    });
+    const outcome = diagnostics.acceptPush({
+      uri: "file:///a.ts",
+      version: 2,
+      diagnostics: [diagnostic, diagnostic, diagnostic],
+    });
+    expect(outcome).toMatchObject({ accepted: true });
+    const record = diagnostics.get("file:///a.ts");
+    expect(record?.diagnostics).toHaveLength(2);
+    expect(record).toMatchObject({ truncated: true, dropped: 1 });
+  });
+
+  it("marks pending and invalidates", () => {
+    const { client: fake } = client([]);
+    const diagnostics = store(fake);
+    diagnostics.acceptPush({ uri: "file:///a.ts", version: 2, diagnostics: [diagnostic] });
+    diagnostics.markPending("file:///a.ts");
+    expect(diagnostics.get("file:///a.ts")?.freshness).toBe("pending");
+    diagnostics.invalidate("file:///a.ts");
+    expect(diagnostics.get("file:///a.ts")).toBeUndefined();
+  });
+});
+
+describe("DiagnosticStore pull", () => {
+  it("reuses resultId only for the same version and hash", async () => {
+    const { client: fake, calls } = client([
+      { kind: "full", items: [diagnostic], resultId: "r1" },
+      { kind: "unchanged" },
+      { kind: "full", items: [], resultId: "r2" },
+    ]);
+    const diagnostics = store(fake, { diagnosticProvider: { identifier: "ts" } });
+    const first = await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    expect(first).toMatchObject({ ok: true, unchanged: false });
+    const unchanged = await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    expect(unchanged).toMatchObject({ ok: true, unchanged: true });
+    expect(calls[1]?.params).toMatchObject({ previousResultId: "r1" });
+    const changed = await diagnostics.pull({ uri: "file:///a.ts", version: 3, hash: "h3", timeoutMs: 1_000 });
+    expect(changed).toMatchObject({ ok: true, unchanged: false });
+    expect(calls[2]?.params).not.toHaveProperty("previousResultId");
+  });
+
+  it("re-pulls without resultId when unchanged cannot be trusted", async () => {
+    const { client: fake, calls } = client([
+      { kind: "full", items: [diagnostic], resultId: "r1" },
+      { kind: "full", items: [], resultId: "r2" },
+    ]);
+    const diagnostics = store(fake, { diagnosticProvider: {} });
+    await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    diagnostics.markPending("file:///a.ts");
+    const result = await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    expect(result).toMatchObject({ ok: true, unchanged: false });
+    expect(calls[1]?.params).not.toHaveProperty("previousResultId");
+  });
+
+  it("reports unsupported, timeout and cancellation", async () => {
+    const { client: fake } = client([]);
+    expect(await store(fake).pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 10 })).toMatchObject({
+      ok: false,
+      status: "unsupported",
+    });
+
+    const timeoutClient = client([new ProtocolError("E_TIMEOUT", "slow")]).client;
+    expect(
+      await store(timeoutClient, { diagnosticProvider: {} }).pull({
+        uri: "file:///a.ts",
+        version: 2,
+        hash: "h2",
+        timeoutMs: 10,
+      }),
+    ).toMatchObject({ ok: false, status: "timeout" });
+
+    const cancelClient = client([new ProtocolError("E_CANCELLED", "stop")]).client;
+    expect(
+      await store(cancelClient, { diagnosticProvider: {} }).pull({
+        uri: "file:///a.ts",
+        version: 2,
+        hash: "h2",
+        timeoutMs: 10,
+      }),
+    ).toMatchObject({ ok: false, status: "cancelled" });
+  });
+
+  it("rejects malformed responses", async () => {
+    const malformed = client([{ kind: "full" }]).client;
+    expect(
+      await store(malformed, { diagnosticProvider: {} }).pull({
+        uri: "file:///a.ts",
+        version: 2,
+        hash: "h2",
+        timeoutMs: 10,
+      }),
+    ).toMatchObject({ ok: false, status: "protocol" });
+  });
+});

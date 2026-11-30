@@ -1,0 +1,25 @@
+{
+  "entry": "/Users/jackice/dev/src/github.com/jackice/pi-lsp/dist/index.js",
+  "errors": [],
+  "warnings": [],
+  "extensionPath": "/Users/jackice/dev/src/github.com/jackice/pi-lsp/dist/index.js",
+  "tool": {
+    "name": "lsp",
+    "defaultActive": false,
+    "exposure": "direct",
+    "hasParameters": true,
+    "hasExecute": true,
+    "hasRenderer": true
+  },
+  "commands": [
+    "lsp"
+  ],
+  "flags": [
+    "lsp"
+  ],
+  "handlers": [
+    "session_start",
+    "session_shutdown",
+    "tool_result"
+  ]
+}

@@ -1,0 +1,228 @@
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createLspExtension } from "../../src/pi/bridge.js";
+
+interface MockHost {
+  pi: ExtensionAPI;
+  tools: Map<string, ToolDefinition>;
+  commands: Map<string, (args: string, ctx: ExtensionContext) => Promise<void>>;
+  handlers: Map<string, Array<(event: unknown, ctx: ExtensionContext) => Promise<unknown>>>;
+  active: string[];
+  flags: Map<string, boolean | string>;
+  notify: Mock;
+  setActiveCalls: string[][];
+}
+
+function mockHost(options: { commands?: Array<{ name: string; sourceInfo: { source: string; path: string } }> } = {}): MockHost {
+  const tools = new Map<string, ToolDefinition>();
+  const commands = new Map<string, (args: string, ctx: ExtensionContext) => Promise<void>>();
+  const handlers = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => Promise<unknown>>>();
+  const active: string[] = [];
+  const flags = new Map<string, boolean | string>();
+  const notify = vi.fn();
+  const setActiveCalls: string[][] = [];
+  const pi = {
+    registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool),
+    registerCommand: (name: string, command: { handler: (args: string, ctx: ExtensionContext) => Promise<void> }) =>
+      commands.set(name, command.handler),
+    registerFlag: (name: string, options: { default?: boolean | string }) => flags.set(name, options.default ?? false),
+    getFlag: (name: string) => flags.get(name),
+    getActiveTools: () => [...active],
+    setActiveTools: (names: string[]) => {
+      active.splice(0, active.length, ...names);
+      setActiveCalls.push([...names]);
+    },
+    getCommands: () =>
+      (options.commands ?? []).map((command) => ({
+        ...command,
+        source: "extension",
+        description: "",
+      })),
+    on: (event: string, handler: (event: unknown, ctx: ExtensionContext) => Promise<unknown>) => {
+      const list = handlers.get(event) ?? [];
+      list.push(handler);
+      handlers.set(event, list);
+      return () => undefined;
+    },
+  } as unknown as ExtensionAPI;
+  return { pi, tools, commands, handlers, active, flags, notify, setActiveCalls };
+}
+
+function context(cwd: string, trusted = true): ExtensionContext {
+  const notify = vi.fn();
+  return {
+    cwd,
+    ui: { notify } as unknown as ExtensionContext["ui"],
+    isProjectTrusted: () => trusted,
+  } as unknown as ExtensionContext;
+}
+
+const fakeServer = fileURLToPath(new URL("../fixtures/fake-lsp-server.mjs", import.meta.url));
+const temporary: string[] = [];
+
+async function workspace(): Promise<string> {
+  const created = await mkdtemp(join(tmpdir(), "pi-lsp-bridge-"));
+  const root = await realpath(created);
+  temporary.push(created);
+  await mkdir(join(root, "src"), { recursive: true });
+  await writeFile(join(root, "tsconfig.json"), "{}");
+  await writeFile(join(root, "src", "main.ts"), "const value = 1;\n");
+  return root;
+}
+
+afterEach(async () => {
+  await Promise.all(temporary.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+async function emit(host: MockHost, event: string, payload: unknown, ctx: ExtensionContext): Promise<void> {
+  for (const handler of host.handlers.get(event) ?? []) await handler(payload, ctx);
+}
+
+describe("Pi bridge", () => {
+  it("registers an inactive lsp tool and hides its declaration when disabled", async () => {
+    const host = mockHost();
+    createLspExtension({ agentDir: "/tmp/none", enabled: false })(host.pi);
+    const tool = host.tools.get("lsp");
+    expect(tool?.defaultActive).toBe(false);
+    expect(tool?.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["lsp"] });
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, context("/tmp"));
+    expect(host.flags.get("lsp")).toBe(false);
+    expect(host.active).toEqual([]);
+  });
+
+  it("enables only on explicit flag and removes its own tool on off", async () => {
+    const host = mockHost();
+    createLspExtension({ agentDir: "/tmp/none" })(host.pi);
+    host.flags.set("lsp", true);
+    const ctx = context("/tmp");
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, ctx);
+    expect(host.active).toContain("lsp");
+    const toggle = host.commands.get("lsp");
+    if (toggle === undefined) throw new Error("missing command");
+    await toggle("off", ctx);
+    expect(host.active).not.toContain("lsp");
+    await toggle("on", ctx);
+    expect(host.active).toContain("lsp");
+    await toggle("on", ctx);
+    expect(host.active.filter((name) => name === "lsp")).toHaveLength(1);
+  });
+
+  it("does not auto-enable on reload or new sessions", async () => {
+    const host = mockHost();
+    createLspExtension({ agentDir: "/tmp/none" })(host.pi);
+    host.flags.set("lsp", true);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, context("/tmp"));
+    expect(host.active).toContain("lsp");
+    await emit(host, "session_start", { type: "session_start", reason: "reload" }, context("/tmp"));
+    expect(host.active).not.toContain("lsp");
+  });
+
+  it("refuses to enable when the local Plan Mode extension is present", async () => {
+    const host = mockHost({
+      commands: [{ name: "plan", sourceInfo: { source: "extension", path: "/home/.pi/agent/extensions/plan-mode/index.ts" } }],
+    });
+    createLspExtension({ agentDir: "/tmp/none" })(host.pi);
+    const toggle = host.commands.get("lsp");
+    if (toggle === undefined) throw new Error("missing command");
+    const ctx = context("/tmp");
+    await toggle("on", ctx);
+    expect(host.active).not.toContain("lsp");
+    expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("Plan Mode"), "warning");
+  });
+
+  it("rejects tool execution while disabled", async () => {
+    const host = mockHost();
+    createLspExtension({ agentDir: "/tmp/none" })(host.pi);
+    const tool = host.tools.get("lsp");
+    if (tool === undefined) throw new Error("missing tool");
+    const toolContext = context("/tmp") as unknown as ExtensionToolContext;
+    const result = await tool.execute("id", { action: "status" }, undefined, undefined, toolContext);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("disabled") });
+  });
+
+  it("executes a real query after enable and returns bounded details", async () => {
+    const root = await workspace();
+    const agentDir = join(root, "agent");
+    await mkdir(agentDir, { recursive: true });
+    await writeFile(
+      join(agentDir, "lsp.json"),
+      JSON.stringify({
+        servers: {
+          typescript: {
+            command: [process.execPath, fakeServer],
+            env: {
+              FAKE_DEFINITION: JSON.stringify([
+                {
+                  uri: `file://${join(root, "src", "main.ts")}`,
+                  range: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } },
+                },
+              ]),
+            },
+          },
+        },
+      }),
+    );
+    const host = mockHost();
+    createLspExtension({ agentDir })(host.pi);
+    const ctx = context(root);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, ctx);
+    const toggle = host.commands.get("lsp");
+    if (toggle === undefined) throw new Error("missing command");
+    await toggle("on", ctx);
+    expect(host.active).toContain("lsp");
+    const tool = host.tools.get("lsp");
+    if (tool === undefined) throw new Error("missing tool");
+    const toolContext = context(root) as unknown as ExtensionToolContext;
+    const result = await tool.execute(
+      "id",
+      { action: "definition", file: "src/main.ts", line: 1, column: 7 },
+      undefined,
+      undefined,
+      toolContext,
+    );
+    expect(result.isError).toBe(false);
+    expect(result.content[0]).toMatchObject({ type: "text", text: "src/main.ts:1:7" });
+    expect(result.details).toMatchObject({ kind: "pi-lsp", version: 1, action: "definition" });
+    const details = result.details as { truncation?: unknown };
+    expect(Buffer.byteLength(JSON.stringify(details), "utf8")).toBeLessThanOrEqual(12 * 1024);
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
+  it("denies execution from a different worktree", async () => {
+    const root = await workspace();
+    const other = await workspace();
+    const host = mockHost();
+    createLspExtension({ agentDir: join(root, "agent") })(host.pi);
+    const ctx = context(root);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, ctx);
+    const toggle = host.commands.get("lsp");
+    if (toggle === undefined) throw new Error("missing command");
+    await toggle("on", ctx);
+    const tool = host.tools.get("lsp");
+    if (tool === undefined) throw new Error("missing tool");
+    const result = await tool.execute(
+      "id",
+      { action: "status" },
+      undefined,
+      undefined,
+      context(other) as unknown as ExtensionToolContext,
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining("different workspace") });
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
+  it("cleans up on session_shutdown", async () => {
+    const host = mockHost();
+    createLspExtension({ agentDir: "/tmp/none" })(host.pi);
+    host.flags.set("lsp", true);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, context("/tmp"));
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, context("/tmp"));
+    expect(host.active).not.toContain("lsp");
+  });
+});

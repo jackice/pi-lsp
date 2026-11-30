@@ -1,6 +1,6 @@
 {
   "name": "@jackice/pi-lsp",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Low-token static semantic queries and file diagnostics for Pi via language servers.",
   "type": "module",
   "license": "MIT",
@@ -36,12 +36,14 @@
     "prepack": "npm run build"
   },
   "dependencies": {
+    "typebox": "^1.3.27",
     "vscode-jsonrpc": "10.0.2",
     "vscode-languageserver-protocol": "3.18.7"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "^1.7.0",
-    "@jackice/pi-ui": "^0.9.0"
+    "@jackice/pi-ui": "^0.9.1",
+    "@earendil-works/pi-tui": "^1.7.0"
   },
   "peerDependenciesMeta": {
     "@jackice/pi-ui": {
@@ -51,7 +53,7 @@
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@earendil-works/pi-tui": "1.7.0",
-    "@jackice/pi-ui": "0.9.0",
+    "@jackice/pi-ui": "0.9.1",
     "@types/node": "^24.0.0",
     "oxlint": "1.95.0",
     "tsx": "^4.20.0",

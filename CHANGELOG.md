@@ -1,0 +1,19 @@
+# Changelog
+
+## 0.1.0
+
+Initial P0 implementation.
+
+- Read-only `lsp` tool: definition, type definition, implementation, references, hover, document
+  symbols, workspace symbols, diagnostics, status, reload, and bounded pagination.
+- Explicit per-session enablement with `/lsp on|off|status`, `--lsp`, or an SDK option. Disabled by
+  default; reload and new sessions return to disabled.
+- Bounded JSON-RPC framing, cancellation, deadlines, process-group ownership, and generation-bound
+  leases.
+- Document synchronization for numeric and object `textDocumentSync` capabilities, UTF-16 protocol
+  positions with 1-based code-point tool coordinates, and strict file-size/encoding checks.
+- Push and pull diagnostics with freshness tracking; unversioned push results are `unverified`,
+  never clean.
+- Language adapters for Go, Python, Rust, TypeScript/JavaScript, and Java with user/project config
+  separation, trust checks, and Java 21+ validation for JDT LS.
+- Optional rich UI through `@jackice/pi-ui/views/lsp`, with bounded plain-text fallback.

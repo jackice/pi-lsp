@@ -1,0 +1,259 @@
+import { Buffer } from "node:buffer";
+import type { FileSnapshot } from "./document-io.js";
+import { fullDocumentRange, normalizeSync, type SyncCapability } from "./sync.js";
+
+export interface NotifyClient {
+  notify(method: string, params: unknown): Promise<void>;
+}
+
+export interface DocumentStoreOptions {
+  client: NotifyClient;
+  generation: number;
+  capabilities: Record<string, unknown>;
+  maxDocuments?: number;
+  maxBytes?: number;
+  highWaterLimit?: number;
+}
+
+export type DocumentStoreErrorCode = "E_BUSY" | "E_UNSUPPORTED" | "E_PROTOCOL";
+
+export interface DocumentStoreError {
+  ok: false;
+  code: DocumentStoreErrorCode;
+  message: string;
+}
+
+export interface SyncSuccess {
+  ok: true;
+  synced: boolean;
+  version: number;
+  didOpen: boolean;
+}
+
+export type SyncResult = SyncSuccess | DocumentStoreError;
+
+interface TrackedDocument {
+  uri: string;
+  path: string;
+  hash: string;
+  text: string;
+  version: number;
+  didOpen: boolean;
+  bytes: number;
+  lastUsedAt: number;
+}
+
+const DEFAULT_MAX_DOCUMENTS = 64;
+const DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
+const DEFAULT_HIGH_WATER_LIMIT = 4096;
+
+export class DocumentStore {
+  private readonly client: NotifyClient;
+  private readonly sync: SyncCapability;
+  private readonly maxDocuments: number;
+  private readonly maxBytes: number;
+  private readonly highWaterLimit: number;
+  private readonly documents = new Map<string, TrackedDocument>();
+  private readonly versions = new Map<string, number>();
+  private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly inUse = new Map<string, number>();
+  private totalBytes = 0;
+
+  constructor(options: DocumentStoreOptions) {
+    this.client = options.client;
+    this.sync = normalizeSync(options.capabilities);
+    this.maxDocuments = options.maxDocuments ?? DEFAULT_MAX_DOCUMENTS;
+    this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+    this.highWaterLimit = options.highWaterLimit ?? DEFAULT_HIGH_WATER_LIMIT;
+  }
+
+  get capability(): SyncCapability {
+    return this.sync;
+  }
+
+  current(uri: string): { text: string; hash: string; version: number; didOpen: boolean } | undefined {
+    const doc = this.documents.get(uri);
+    if (doc === undefined) return undefined;
+    return { text: doc.text, hash: doc.hash, version: doc.version, didOpen: doc.didOpen };
+  }
+
+  acquire(uri: string): () => void {
+    this.inUse.set(uri, (this.inUse.get(uri) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (this.inUse.get(uri) ?? 1) - 1;
+      if (next <= 0) this.inUse.delete(uri);
+      else this.inUse.set(uri, next);
+    };
+  }
+
+  async syncSnapshot(snapshot: FileSnapshot): Promise<SyncResult> {
+    const previous = this.queues.get(snapshot.uri) ?? Promise.resolve();
+    const run = previous.then(
+      () => this.syncLocked(snapshot),
+      () => this.syncLocked(snapshot),
+    );
+    this.queues.set(
+      snapshot.uri,
+      run.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return run;
+  }
+
+  async close(uri: string): Promise<void> {
+    await this.enqueue(uri, () => this.closeLocked(uri));
+  }
+
+  async closeAll(): Promise<void> {
+    await Promise.all([...this.documents.keys()].map((uri) => this.close(uri)));
+  }
+
+  async invalidate(uri: string): Promise<void> {
+    await this.close(uri);
+  }
+
+  trackedUris(): string[] {
+    return [...this.documents.keys()];
+  }
+
+  private enqueue<T>(uri: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(uri) ?? Promise.resolve();
+    const run = previous.then(task, task);
+    this.queues.set(
+      uri,
+      run.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return run;
+  }
+
+  private async syncLocked(snapshot: FileSnapshot): Promise<SyncResult> {
+    const existing = this.documents.get(snapshot.uri);
+    if (existing !== undefined && existing.hash === snapshot.hash && existing.didOpen === this.sync.openClose) {
+      existing.lastUsedAt = Date.now();
+      return { ok: true, synced: false, version: existing.version, didOpen: existing.didOpen };
+    }
+    if (existing === undefined && !this.versions.has(snapshot.uri) && this.versions.size >= this.highWaterLimit) {
+      return { ok: false, code: "E_BUSY", message: "document version ledger is full" };
+    }
+    if (existing === undefined) {
+      const evicted = await this.ensureCapacity(snapshot.text);
+      if (!evicted.ok) return evicted;
+    }
+
+    if (!this.sync.openClose) {
+      if (this.sync.change !== "none") {
+        return {
+          ok: false,
+          code: "E_UNSUPPORTED",
+          message: "server does not support open/close; disk changes cannot be proven",
+        };
+      }
+      const version = existing?.version ?? this.allocateVersion(snapshot.uri);
+      this.store(snapshot, version, false, existing);
+      return { ok: true, synced: false, version, didOpen: false };
+    }
+
+    if (existing === undefined || !existing.didOpen) {
+      const version = this.allocateVersion(snapshot.uri);
+      await this.client.notify("textDocument/didOpen", {
+        textDocument: { uri: snapshot.uri, languageId: languageIdFor(snapshot.path), version, text: snapshot.text },
+      });
+      this.store(snapshot, version, true, existing);
+      return { ok: true, synced: true, version, didOpen: true };
+    }
+
+    if (this.sync.change === "none") {
+      await this.client.notify("textDocument/didClose", { textDocument: { uri: snapshot.uri } });
+      const version = this.allocateVersion(snapshot.uri);
+      await this.client.notify("textDocument/didOpen", {
+        textDocument: { uri: snapshot.uri, languageId: languageIdFor(snapshot.path), version, text: snapshot.text },
+      });
+      this.store(snapshot, version, true, existing);
+      return { ok: true, synced: true, version, didOpen: true };
+    }
+
+    const version = this.allocateVersion(snapshot.uri);
+    const change =
+      this.sync.change === "incremental"
+        ? { range: fullDocumentRange(existing.text), text: snapshot.text }
+        : { text: snapshot.text };
+    await this.client.notify("textDocument/didChange", {
+      textDocument: { uri: snapshot.uri, version },
+      contentChanges: [change],
+    });
+    this.store(snapshot, version, true, existing);
+    return { ok: true, synced: true, version, didOpen: true };
+  }
+
+  private allocateVersion(uri: string): number {
+    const next = (this.versions.get(uri) ?? 0) + 1;
+    this.versions.set(uri, next);
+    return next;
+  }
+
+  private store(snapshot: FileSnapshot, version: number, didOpen: boolean, previous: TrackedDocument | undefined): void {
+    const bytes = Buffer.byteLength(snapshot.text, "utf8");
+    if (previous !== undefined) this.totalBytes -= previous.bytes;
+    this.totalBytes += bytes;
+    this.documents.set(snapshot.uri, {
+      uri: snapshot.uri,
+      path: snapshot.path,
+      hash: snapshot.hash,
+      text: snapshot.text,
+      version,
+      didOpen,
+      bytes,
+      lastUsedAt: Date.now(),
+    });
+  }
+
+  private async ensureCapacity(incoming: string): Promise<{ ok: true } | DocumentStoreError> {
+    const incomingBytes = Buffer.byteLength(incoming, "utf8");
+    if (incomingBytes > this.maxBytes) {
+      return { ok: false, code: "E_BUSY", message: "document exceeds the per-server byte budget" };
+    }
+    while (this.documents.size >= this.maxDocuments || this.totalBytes + incomingBytes > this.maxBytes) {
+      const victim = [...this.documents.values()]
+        .filter((doc) => (this.inUse.get(doc.uri) ?? 0) === 0)
+        .sort((a, b) => a.lastUsedAt - b.lastUsedAt)[0];
+      if (victim === undefined) {
+        return { ok: false, code: "E_BUSY", message: "no evictable document" };
+      }
+      await this.closeLocked(victim.uri);
+    }
+    return { ok: true };
+  }
+
+  private async closeLocked(uri: string): Promise<void> {
+    const doc = this.documents.get(uri);
+    if (doc === undefined) return;
+    if (doc.didOpen && this.sync.openClose) {
+      await this.client.notify("textDocument/didClose", { textDocument: { uri } }).catch(() => undefined);
+    }
+    this.totalBytes -= doc.bytes;
+    this.documents.delete(uri);
+  }
+}
+
+function languageIdFor(path: string): string {
+  const lower = path.toLowerCase();
+  if (lower.endsWith(".go")) return "go";
+  if (lower.endsWith(".py") || lower.endsWith(".pyi")) return "python";
+  if (lower.endsWith(".rs")) return "rust";
+  if (lower.endsWith(".java")) return "java";
+  if (lower.endsWith(".ts") || lower.endsWith(".tsx") || lower.endsWith(".mts") || lower.endsWith(".cts")) {
+    return "typescript";
+  }
+  if (lower.endsWith(".js") || lower.endsWith(".jsx") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) {
+    return "javascript";
+  }
+  return "plaintext";
+}

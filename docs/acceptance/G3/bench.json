@@ -1,0 +1,19 @@
+{
+  "capturedAt": "2026-11-30T05:36:15.437Z",
+  "platform": "darwin",
+  "arch": "arm64",
+  "warm": {
+    "runs": 30,
+    "failures": 0,
+    "medianMs": 0.36,
+    "p95Ms": 1.05,
+    "maxMs": 23.25
+  },
+  "lifecycle": {
+    "runs": 100,
+    "medianMs": 21.48,
+    "p95Ms": 23.83,
+    "maxMs": 25.69,
+    "aliveAfter": 0
+  }
+}

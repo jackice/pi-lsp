@@ -1,0 +1,171 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { ServerManager } from "../../src/core/server-manager.js";
+import { mergeConfig, parseUserConfig, type EffectiveConfig } from "../../src/config.js";
+
+const fakeServer = fileURLToPath(new URL("../fixtures/fake-lsp-server.mjs", import.meta.url));
+const temporary: string[] = [];
+const managers: ServerManager[] = [];
+
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "pi-lsp-manager-"));
+  temporary.push(dir);
+  return dir;
+}
+
+function configWith(root: string, env: Record<string, string>): EffectiveConfig {
+  const user = parseUserConfig(
+    { servers: { typescript: { command: [process.execPath, fakeServer], env } } },
+    "/tmp/lsp.json",
+  ).config;
+  return mergeConfig(user, {}, root);
+}
+
+function request(root: string, env: Record<string, string> = {}): {
+  language: "typescript";
+  root: string;
+  worktreeRoot: string;
+  config: EffectiveConfig;
+  trusted: boolean;
+} {
+  return {
+    language: "typescript",
+    root,
+    worktreeRoot: root,
+    config: configWith(root, env),
+    trusted: true,
+  };
+}
+
+function manager(root: string, overrides: Partial<ConstructorParameters<typeof ServerManager>[0]> = {}): ServerManager {
+  const created = new ServerManager({
+    ownerId: "test-owner",
+    agentDir: root,
+    startupTimeoutMs: 3_000,
+    maxActive: 2,
+    idleTimeoutMs: 0,
+    idleCheckMs: 0,
+    env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    ...overrides,
+  });
+  managers.push(created);
+  return created;
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+afterEach(async () => {
+  await Promise.all(managers.splice(0).map((instance) => instance.dispose()));
+  await Promise.all(temporary.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+describe("ServerManager", () => {
+  it("starts one server and reuses it for concurrent acquires", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const [first, second] = await Promise.all([
+      instance.acquire(request(root)),
+      instance.acquire(request(root)),
+    ]);
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (!first.ok || !second.ok) return;
+    expect(first.lease.generation).toBe(1);
+    expect(second.lease.generation).toBe(1);
+    expect(first.lease.server.pid).toBe(second.lease.server.pid);
+    expect(instance.status()).toHaveLength(1);
+    first.lease.release();
+    second.lease.release();
+  });
+
+  it("reports initialize failures and backs off", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const first = await instance.acquire(request(root, { FAKE_INIT_ERROR: "1" }));
+    expect(first).toMatchObject({ ok: false, error: { code: "E_START" } });
+    const second = await instance.acquire(request(root, { FAKE_INIT_ERROR: "1" }));
+    expect(second).toMatchObject({ ok: false, error: { code: "E_UNAVAILABLE" } });
+  });
+
+  it("times out a slow initialize and reclaims the process", async () => {
+    const root = await tempDir();
+    const instance = manager(root, { startupTimeoutMs: 100 });
+    const result = await instance.acquire(request(root, { FAKE_INIT_DELAY_MS: "2000" }));
+    expect(result).toMatchObject({ ok: false, error: { code: "E_TIMEOUT" } });
+    expect(instance.status()).toEqual([]);
+  });
+
+  it("reclaims a server that crashes during initialize", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const result = await instance.acquire(request(root, { FAKE_CRASH: "1" }));
+    expect(result).toMatchObject({ ok: false, error: { code: "E_START" } });
+    expect(instance.status()).toEqual([]);
+  });
+
+  it("reloads with a new generation", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const first = await instance.acquire(request(root));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    first.lease.release();
+    const reloaded = await instance.reload(request(root));
+    expect(reloaded.ok).toBe(true);
+    if (!reloaded.ok) return;
+    expect(reloaded.lease.generation).toBe(2);
+    expect(reloaded.lease.server.pid).not.toBe(first.lease.server.pid);
+    reloaded.lease.release();
+  });
+
+  it("disposes all owned processes", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const result = await instance.acquire(request(root, { FAKE_CHILD: "1" }));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const pid = result.lease.server.pid;
+    result.lease.release();
+    await instance.dispose();
+    expect(alive(pid)).toBe(false);
+    expect(instance.status()).toEqual([]);
+  });
+
+  it("evicts the least recently used unleased server", async () => {
+    const root = await tempDir();
+    const instance = manager(root, { maxActive: 1 });
+    const first = await instance.acquire(request(root));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    first.lease.release();
+    const firstPid = first.lease.server.pid;
+    const otherRoot = await tempDir();
+    const second = await instance.acquire(request(otherRoot));
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.lease.server.pid).not.toBe(firstPid);
+    expect(alive(firstPid)).toBe(false);
+    second.lease.release();
+  });
+
+  it("cancels an in-flight start when the waiter aborts", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const controller = new AbortController();
+    const pending = instance.acquire(request(root, { FAKE_INIT_DELAY_MS: "2000" }), controller.signal);
+    controller.abort();
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { code: "E_CANCELLED" } });
+    await instance.dispose();
+    expect(instance.status()).toEqual([]);
+  });
+});

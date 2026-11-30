@@ -1,0 +1,433 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import {
+  getAgentDir,
+  type ExtensionAPI,
+  type ExtensionContext,
+  type ToolResultEvent,
+  type ToolResultEventResult,
+} from "@earendil-works/pi-coding-agent";
+import { Type, type Static } from "typebox";
+import { detectLanguage } from "../adapters/registry.js";
+import {
+  loadProjectConfig,
+  loadUserConfig,
+  mergeConfig,
+  type ConfigDiagnostic,
+  type EffectiveConfig,
+} from "../config.js";
+import { canonicalize, displayPath, isInside } from "../core/paths.js";
+import { QueryService, type QueryAction, type QueryContext } from "../core/query.js";
+import { buildDetails } from "../core/result-details.js";
+import { SnapshotPager, boundText } from "../core/result.js";
+import { ServerManager } from "../core/server-manager.js";
+import { MutationBatcher, extractChangedPaths } from "./mutation.js";
+import { renderLspCall, renderLspResult } from "./renderer.js";
+
+const LSP_TOOL = "lsp";
+const MAX_DIAGNOSTIC_TEXT_BYTES = 2048;
+
+export const LSP_PARAMETERS = Type.Object({
+  action: Type.String({
+    enum: [
+      "definition",
+      "type_definition",
+      "implementation",
+      "references",
+      "hover",
+      "document_symbols",
+      "workspace_symbols",
+      "diagnostics",
+      "status",
+      "reload",
+      "page",
+    ],
+    description: "Read-only semantic query or diagnostics action.",
+  }),
+  file: Type.Optional(Type.String({ description: "Workspace-relative file path." })),
+  line: Type.Optional(Type.Integer({ minimum: 1, description: "1-based line." })),
+  column: Type.Optional(Type.Integer({ minimum: 1, description: "1-based Unicode code point column." })),
+  query: Type.Optional(Type.String({ description: "Symbol query for workspace_symbols." })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: "Maximum returned items (1-100)." })),
+  cursor: Type.Optional(Type.String({ description: "Cursor from a previous truncated result." })),
+});
+
+export type LspToolInput = Static<typeof LSP_PARAMETERS>;
+
+export interface LspExtensionOptions {
+  /** SDK/嵌入式显式启用；普通 Pi 启动不得自动启用。 */
+  enabled?: boolean;
+  agentDir?: string;
+  createManager?: (options: ConstructorParameters<typeof ServerManager>[0]) => ServerManager;
+  loadConfig?: (agentDir: string, worktreeRoot: string) => Promise<{ config: EffectiveConfig; diagnostics: ConfigDiagnostic[] }>;
+}
+
+interface OwnerState {
+  id: string;
+  runId: string;
+  worktreeRoot: string;
+  enabled: boolean;
+  manager: ServerManager;
+  query: QueryService;
+  batcher: MutationBatcher;
+  abort: AbortController;
+  config: EffectiveConfig;
+  trusted: boolean;
+}
+
+const ACTIONS = new Set<string>([
+  "definition",
+  "type_definition",
+  "implementation",
+  "references",
+  "hover",
+  "document_symbols",
+  "workspace_symbols",
+  "diagnostics",
+  "status",
+  "reload",
+  "page",
+]);
+
+export function createLspExtension(options: LspExtensionOptions = {}): (pi: ExtensionAPI) => void {
+  return (pi) => {
+    const bridge = new Bridge(pi, options);
+    bridge.register();
+  };
+}
+
+class Bridge {
+  private readonly pi: ExtensionAPI;
+  private readonly options: LspExtensionOptions;
+  private owner: OwnerState | undefined;
+  private transition: Promise<void> = Promise.resolve();
+  private compatMode = false;
+
+  constructor(pi: ExtensionAPI, options: LspExtensionOptions) {
+    this.pi = pi;
+    this.options = options;
+  }
+
+  register(): void {
+    this.pi.registerTool({
+      name: LSP_TOOL,
+      label: "LSP",
+      description:
+        "Read-only language-server queries: definitions, references, hover, symbols, diagnostics, status, reload. Requires explicit /lsp on.",
+      parameters: LSP_PARAMETERS,
+      exposure: "direct",
+      defaultActive: false,
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      renderCall: renderLspCall,
+      renderResult: renderLspResult,
+      prepareLoadout: () => {
+        if (this.owner?.enabled === true) return undefined;
+        return { hiddenDeclarations: [LSP_TOOL] };
+      },
+      execute: async (_toolCallId, params, signal, _onUpdate, ctx) => this.execute(params, signal, ctx),
+    });
+    this.pi.registerCommand(LSP_TOOL, {
+      description: "Enable, disable, or inspect the LSP tool (/lsp on|off|status)",
+      handler: async (args, ctx) => this.command(args, ctx),
+    });
+    this.pi.registerFlag("lsp", {
+      description: "Enable the LSP tool for this run",
+      type: "boolean",
+      default: false,
+    });
+    this.pi.on("session_start", async (event, ctx) => {
+      await this.onSessionStart(event.reason, ctx);
+    });
+    this.pi.on("session_shutdown", async () => {
+      await this.disable("session_shutdown");
+    });
+    this.pi.on("tool_result", async (event, ctx) => this.onToolResult(event, ctx));
+  }
+
+  private async command(args: string, ctx: ExtensionContext): Promise<void> {
+    const command = args.trim().split(/\s+/)[0] ?? "status";
+    if (command === "on") {
+      const result = await this.enable(ctx);
+      ctx.ui.notify(result.message, result.ok ? "info" : "warning");
+      return;
+    }
+    if (command === "off") {
+      const result = await this.disable("command");
+      ctx.ui.notify(result.message, result.ok ? "info" : "warning");
+      return;
+    }
+    if (command === "status") {
+      if (this.owner?.enabled === true) {
+        const statuses = this.owner.manager.status();
+        ctx.ui.notify(
+          statuses.length === 0
+            ? "lsp enabled; no language servers running"
+            : `lsp enabled; ${statuses.map((status) => `${status.language} ${status.state}`).join(", ")}`,
+          "info",
+        );
+      } else {
+        ctx.ui.notify(this.compatMode ? "lsp unavailable: incompatible Plan Mode detected" : "lsp disabled", "info");
+      }
+      return;
+    }
+    ctx.ui.notify("usage: /lsp on|off|status", "warning");
+  }
+
+  private async onSessionStart(reason: string, ctx: ExtensionContext): Promise<void> {
+    await this.disable("session_shutdown");
+    this.compatMode = this.planModeDetected();
+    if (this.compatMode) return;
+    const shouldEnable = this.options.enabled === true || (reason === "startup" && this.pi.getFlag("lsp") === true);
+    if (shouldEnable) await this.enable(ctx);
+  }
+
+  private async enable(ctx: ExtensionContext): Promise<{ ok: boolean; message: string }> {
+    let outcome = { ok: false, message: "lsp enable failed" };
+    await this.serialize(async () => {
+      this.compatMode = this.planModeDetected();
+      if (this.compatMode) {
+        outcome = { ok: false, message: "lsp unavailable: incompatible Plan Mode detected" };
+        return;
+      }
+      if (this.owner?.enabled === true) {
+        outcome = { ok: true, message: "lsp already enabled" };
+        return;
+      }
+      const worktreeRoot = await canonicalize(ctx.cwd);
+      if (worktreeRoot === undefined) {
+        outcome = { ok: false, message: "lsp cannot resolve the canonical workspace" };
+        return;
+      }
+      const config = await this.loadConfig(worktreeRoot);
+      if (config.config.projectDisabled) {
+        outcome = { ok: false, message: "lsp is disabled by project configuration" };
+        return;
+      }
+      const ownerId = randomUUID();
+      const manager = this.createManager(ownerId, worktreeRoot, config.config);
+      const pager = new SnapshotPager();
+      const query = new QueryService(manager, pager);
+      const owner: OwnerState = {
+        id: ownerId,
+        runId: randomUUID(),
+        worktreeRoot,
+        enabled: true,
+        manager,
+        query,
+        batcher: new MutationBatcher((paths) => this.inspect(paths)),
+        abort: new AbortController(),
+        config: config.config,
+        trusted: ctx.isProjectTrusted(),
+      };
+      this.owner = owner;
+      const active = this.pi.getActiveTools();
+      if (!active.includes(LSP_TOOL)) this.pi.setActiveTools([...active, LSP_TOOL]);
+      const warnings = config.diagnostics.length > 0 ? ` (${config.diagnostics.length} config warning(s))` : "";
+      outcome = { ok: true, message: `lsp enabled at ${worktreeRoot}${warnings}` };
+    });
+    return outcome;
+  }
+
+  private async disable(reason: string): Promise<{ ok: boolean; message: string }> {
+    let outcome = { ok: true, message: "lsp disabled" };
+    await this.serialize(async () => {
+      const owner = this.owner;
+      if (owner === undefined) return;
+      owner.enabled = false;
+      owner.abort.abort();
+      owner.batcher.dispose();
+      owner.query.dispose();
+      this.removeActiveTool();
+      await owner.manager.dispose();
+      const failed = owner.manager.status().some((status) => status.cleanupFailed);
+      this.owner = undefined;
+      if (failed) outcome = { ok: false, message: `lsp disabled; cleanup failed (${reason})` };
+    });
+    return outcome;
+  }
+
+  private removeActiveTool(): void {
+    const active = this.pi.getActiveTools();
+    if (!active.includes(LSP_TOOL)) return;
+    this.pi.setActiveTools(active.filter((name) => name !== LSP_TOOL));
+  }
+
+  private async execute(
+    params: LspToolInput,
+    signal: AbortSignal | undefined,
+    ctx: ExtensionContext,
+  ): Promise<{ content: Array<{ type: "text"; text: string }>; details: unknown; isError?: boolean }> {
+    const owner = this.owner;
+    if (owner === undefined || !owner.enabled) {
+      return textResult("lsp is disabled; run /lsp on first", true);
+    }
+    if (!this.pi.getActiveTools().includes(LSP_TOOL)) {
+      return textResult("lsp tool is not active; run /lsp on", true);
+    }
+    if (!ctx.isProjectTrusted()) {
+      return textResult("lsp is unavailable for an untrusted project", true);
+    }
+    const worktreeRoot = await canonicalize(ctx.cwd);
+    if (worktreeRoot === undefined || worktreeRoot !== owner.worktreeRoot) {
+      return textResult("lsp is bound to a different workspace; reload the owner with /lsp on", true);
+    }
+    const validation = validateInput(params);
+    if (validation !== undefined) return textResult(validation, true);
+    const runId = owner.runId;
+    const abort = new AbortController();
+    const onAbort = (): void => abort.abort();
+    if (signal !== undefined) signal.addEventListener("abort", onAbort, { once: true });
+    owner.abort.signal.addEventListener("abort", onAbort, { once: true });
+    const context: QueryContext = {
+      ownerId: owner.id,
+      worktreeRoot: owner.worktreeRoot,
+      agentDir: this.agentDir(),
+      config: owner.config,
+      trusted: owner.trusted,
+      signal: abort.signal,
+    };
+    const startedAt = performance.now();
+    try {
+      const result = await owner.query.execute(
+        {
+          action: params.action as QueryAction,
+          ...(params.file === undefined ? {} : { file: params.file }),
+          ...(params.line === undefined ? {} : { line: params.line }),
+          ...(params.column === undefined ? {} : { column: params.column }),
+          ...(params.query === undefined ? {} : { query: params.query }),
+          ...(params.limit === undefined ? {} : { limit: params.limit }),
+          ...(params.cursor === undefined ? {} : { cursor: params.cursor }),
+        },
+        context,
+      );
+      if (this.owner?.runId !== runId) return textResult("lsp owner changed; result discarded", true);
+      return {
+        content: [{ type: "text", text: result.content }],
+        details: buildDetails(result, params.action as QueryAction, Math.round(performance.now() - startedAt)),
+        isError: result.status === "error" || result.status === "denied" || result.status === "unsupported",
+      };
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+      owner.abort.signal.removeEventListener("abort", onAbort);
+    }
+  }
+
+  private async onToolResult(event: ToolResultEvent, ctx: ExtensionContext): Promise<ToolResultEventResult | undefined> {
+    const owner = this.owner;
+    if (owner === undefined || !owner.enabled || !ctx.isProjectTrusted()) return undefined;
+    const paths = extractChangedPaths({
+      toolName: event.toolName,
+      input: event.input,
+      details: event.details,
+      isError: event.isError,
+    });
+    if (paths.length === 0) return undefined;
+    const pending = owner.batcher.register(paths);
+    if (pending === undefined) return undefined;
+    const text = await pending;
+    if (text === undefined || text.length === 0 || this.owner?.runId !== owner.runId) return undefined;
+    return {
+      content: [...event.content, { type: "text" as const, text }],
+      ...(event.structuredContent === undefined ? {} : { structuredContent: event.structuredContent }),
+    };
+  }
+
+  private async inspect(paths: readonly string[]): Promise<string | undefined> {
+    const owner = this.owner;
+    if (owner === undefined || !owner.enabled) return undefined;
+    const statuses = owner.manager.status().filter((status) => status.state === "READY");
+    if (statuses.length === 0) return undefined;
+    const parts: string[] = [];
+    for (const rawPath of paths) {
+      const canonical = await canonicalize(rawPath.startsWith("/") ? rawPath : join(owner.worktreeRoot, rawPath));
+      if (canonical === undefined || !isInside(canonical, owner.worktreeRoot)) continue;
+      const language = detectLanguage(canonical);
+      if (language === undefined) continue;
+      const running = statuses.some((status) => status.language === language && isInside(canonical, status.root));
+      if (!running) continue;
+      const file = displayPath(owner.worktreeRoot, canonical);
+      const result = await owner.query.execute(
+        { action: "diagnostics", file, limit: 10 },
+        {
+          ownerId: owner.id,
+          worktreeRoot: owner.worktreeRoot,
+          agentDir: this.agentDir(),
+          config: owner.config,
+          trusted: owner.trusted,
+          signal: owner.abort.signal,
+        },
+      );
+      if (result.freshness === "fresh" && (result.status === "ok" || result.status === "partial")) {
+        parts.push(`${file}: ${result.content}`);
+      }
+    }
+    if (parts.length === 0) return undefined;
+    const bounded = boundText(`LSP diagnostics (fresh):\n${parts.join("\n")}`, MAX_DIAGNOSTIC_TEXT_BYTES);
+    return bounded.text;
+  }
+
+  private planModeDetected(): boolean {
+    return this.pi
+      .getCommands()
+      .some(
+        (command) =>
+          command.name === "plan" &&
+          (command.sourceInfo.source.includes("plan-mode") || command.sourceInfo.path.includes("/plan-mode/")),
+      );
+  }
+
+  private createManager(ownerId: string, worktreeRoot: string, config?: EffectiveConfig): ServerManager {
+    const factory = this.options.createManager;
+    const managerOptions: ConstructorParameters<typeof ServerManager>[0] = {
+      ownerId,
+      agentDir: this.agentDir(),
+      maxActive: Math.min(5, Math.max(1, config?.user.maxServers ?? 2)),
+    };
+    if (factory !== undefined) return factory(managerOptions);
+    void worktreeRoot;
+    return new ServerManager(managerOptions);
+  }
+
+  private async loadConfig(worktreeRoot: string): Promise<{ config: EffectiveConfig; diagnostics: ConfigDiagnostic[] }> {
+    if (this.options.loadConfig !== undefined) return this.options.loadConfig(this.agentDir(), worktreeRoot);
+    const user = await loadUserConfig(this.agentDir());
+    const project = await loadProjectConfig(worktreeRoot);
+    return {
+      config: mergeConfig(user.config, project.config, worktreeRoot),
+      diagnostics: [...user.diagnostics, ...project.diagnostics],
+    };
+  }
+
+  private agentDir(): string {
+    return this.options.agentDir ?? getAgentDir();
+  }
+
+  private serialize(task: () => Promise<void>): Promise<void> {
+    const run = this.transition.then(task, task);
+    this.transition = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+}
+
+function validateInput(input: LspToolInput): string | undefined {
+  if (!ACTIONS.has(input.action)) return `unknown action: ${input.action}`;
+  if (input.action === "page") {
+    return input.cursor === undefined ? "cursor is required for page" : undefined;
+  }
+  if (input.action === "status") return undefined;
+  if (input.file === undefined) return `file is required for ${input.action}`;
+  if (input.action === "definition" || input.action === "type_definition" || input.action === "implementation" || input.action === "references" || input.action === "hover") {
+    if (input.line === undefined || input.column === undefined) return "line and column are required";
+  }
+  if (input.action === "workspace_symbols" && (input.query === undefined || input.query.length === 0)) {
+    return "query is required for workspace_symbols";
+  }
+  return undefined;
+}
+
+function textResult(text: string, isError: boolean): { content: Array<{ type: "text"; text: string }>; details: unknown; isError: boolean } {
+  return { content: [{ type: "text", text }], details: undefined, isError };
+}
