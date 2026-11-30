@@ -43,4 +43,14 @@ Token A/B are not yet complete.
 
 ## G4 — release
 
-Not run. `npm pack --dry-run`, clean install/uninstall, and rollback remain required.
+`npm pack` → extracted package → `pi install <dir>` in a clean `--agent-dir`, then:
+
+- `pi list` showed only the package.
+- Live `lsp status` returned "no language servers running".
+- Live `lsp definition` on a real Go fixture returned `main.go:7:18` through the installed package.
+- `pi remove` left Pi working (`agent_end`, exit 0).
+
+Evidence: `G4/clean-install.json` (`@jackice/pi-lsp@0.1.0` tarball SHA-256
+`9c3eb20cf6225263709a471d5e69dd61e0a8685f68405ab68e6c54376b4dd22d`). This is a local-directory
+install of an extracted npm tarball; registry install, rollback rehearsal, U08 with pi-tool-ui
+1.2.3, and final signing are still NOT_RUN.
