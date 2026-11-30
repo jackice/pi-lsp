@@ -1,0 +1,16 @@
+{
+  "capturedAt": "2026-11-30T13:23:23.329Z",
+  "note": "CJS require probe; headless Pi must not require @jackice/pi-ui, control must.",
+  "headless": {
+    "exitCode": 0,
+    "uiLoads": 0,
+    "loads": []
+  },
+  "control": {
+    "exitCode": 0,
+    "uiLoads": 1,
+    "loads": [
+      "@jackice/pi-ui/views/lsp"
+    ]
+  }
+}

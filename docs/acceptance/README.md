@@ -19,7 +19,7 @@ Status: PARTIAL. SIGKILL cleanup, TUI PTY replay, and real hashline events are n
 ## G1 — mock/unit/protocol
 
 `npm run typecheck && npm run lint && npm run test:unit && npm run test:protocol` passed locally with
-143 tests. See repository CI and the commands in the release report.
+144 tests. See repository CI and the commands in the release report.
 
 ## G2 — real servers
 
@@ -69,7 +69,11 @@ JDT LS data directories have exclusive allocation/release and 24h stale-reclaim 
 Real hashline events (update/no-op/error) are in `LT11/real-hashline.md`; success appends fresh
 diagnostics while preserving `details`, no-op/error append nothing.
 
-LT19 `/new` ×3 and `/reload` owner replacement are in `LT19/session-lifecycle.md`.
+LT19 `/new` ×3, `/reload`, resume and fork are in `LT19/session-lifecycle.md`.
+
+RPC direct tool/new-owner evidence is in `RPC/rpc.md`; RPC mid-tool abort is a documented host
+limitation in `RPC/abort.md`. Live JDT LS data-dir allocation/removal is in
+`G2/java-data-dir.json`; headless pi-ui load count is in `U/u07-headless.json`.
 
 U06/U07 heap and startup proxies are in `U/u06-u07.md`; U08 coexistence/visual cards are in
 `U/u08-coexistence.md` (exact peer and duplicate-pi-ui memory are NOT_RUN).
@@ -77,6 +81,6 @@ U06/U07 heap and startup proxies are in `U/u06-u07.md`; U08 coexistence/visual c
 Rich UI PTY evidence is in `U/pty-rich-ui.md`: definition card, Ctrl+O, resize to 80×30, error card,
 history replay, and no-pi-ui text fallback in real tmux PTYs.
 
-Registry release: `@jackice/pi-lsp@0.1.6` is published on npm `latest` and verified with
+Registry release: `@jackice/pi-lsp@0.1.7` is published on npm `latest` and verified with
 `pi install npm:@jackice/pi-lsp`, a live Go definition (`main.go:7:18`), PTY rich UI, and `pi remove`. Evidence:
-`G4/registry-install.json` (shasum `b61434697048594732bca86dd8e817ccdb56e809`).
+`G4/registry-install.json` (shasum `ac5dab5d9977dddd44262307b2018365e34cf3ef`).

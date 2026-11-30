@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.7
+
+- Link `ctx.signal` into tool cancellation and handle an already-aborted signal, so RPC/session
+  aborts cancel in-flight queries instead of returning a late result.
+
 ## 0.1.6
 
 - Re-check the orphan map after awaiting a STOPPING generation, closing the same-key restart race

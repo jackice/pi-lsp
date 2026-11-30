@@ -312,6 +312,47 @@ describe("Pi bridge", () => {
     await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
   });
 
+  it("cancels when the host context signal aborts", async () => {
+    const root = await workspace();
+    const agentDir = join(root, "agent");
+    await mkdir(agentDir, { recursive: true });
+    await writeFile(
+      join(agentDir, "lsp.json"),
+      JSON.stringify({
+        servers: {
+          typescript: {
+            command: [process.execPath, fakeServer],
+            env: {
+              FAKE_DEFINITION: JSON.stringify([]),
+              FAKE_REQUEST_DELAY_MS: "3000",
+            },
+          },
+        },
+      }),
+    );
+    const host = mockHost();
+    createLspExtension({ agentDir })(host.pi);
+    const ctx = context(root);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, ctx);
+    const toggle = host.commands.get("lsp");
+    if (toggle === undefined) throw new Error("missing command");
+    await toggle("on", ctx);
+    const tool = host.tools.get("lsp");
+    if (tool === undefined) throw new Error("missing tool");
+    const controller = new AbortController();
+    const toolContext = { ...(ctx as object), signal: controller.signal } as unknown as ExtensionToolContext;
+    const result = await tool.execute(
+      "id",
+      { action: "definition", file: "src/main.ts", line: 1, column: 7 },
+      undefined,
+      () => controller.abort(),
+      toolContext,
+    );
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining("cancel") });
+    expect(result.details).toMatchObject({ status: "cancelled" });
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
   it("bounds oversized server error messages", async () => {
     const root = await workspace();
     const agentDir = join(root, "agent");

@@ -1,0 +1,13 @@
+{
+  "capturedAt": "2026-11-30T13:21:12.374Z",
+  "platform": "darwin/arm64",
+  "queryStatus": "ok",
+  "dirsBefore": [
+    "a66c2ca78847ce1f"
+  ],
+  "locksBefore": [
+    "a66c2ca78847ce1f.lock"
+  ],
+  "dirsAfter": [],
+  "locksAfter": []
+}

@@ -304,7 +304,9 @@ class Bridge {
     const abort = new AbortController();
     const onAbort = (): void => abort.abort();
     if (signal !== undefined) signal.addEventListener("abort", onAbort, { once: true });
+    ctx.signal?.addEventListener("abort", onAbort, { once: true });
     owner.abort.signal.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted === true || ctx.signal?.aborted === true || owner.abort.signal.aborted) abort.abort();
     const context: QueryContext = {
       ownerId: owner.id,
       worktreeRoot: owner.worktreeRoot,
@@ -349,6 +351,7 @@ class Bridge {
       };
     } finally {
       signal?.removeEventListener("abort", onAbort);
+      ctx.signal?.removeEventListener("abort", onAbort);
       owner.abort.signal.removeEventListener("abort", onAbort);
     }
   }
