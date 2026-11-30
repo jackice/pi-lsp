@@ -66,6 +66,6 @@ exact peer resolution still NOT_RUN).
 Rich UI PTY evidence is in `U/pty-rich-ui.md`: definition card, Ctrl+O, resize to 80×30, error card,
 history replay, and no-pi-ui text fallback in real tmux PTYs.
 
-Registry release: `@jackice/pi-lsp@0.1.1` is published on npm `latest` and verified with
+Registry release: `@jackice/pi-lsp@0.1.2` is published on npm `latest` and verified with
 `pi install npm:@jackice/pi-lsp`, a live Go definition (`main.go:7:18`), PTY rich UI, and `pi remove`. Evidence:
-`G4/registry-install.json` (shasum `1a7c3cc5c95d42e2a088f6af20fc3de9377adf63`).
+`G4/registry-install.json` (shasum `228cc20a02ebee3b45baa3230a8cd63499553772`).

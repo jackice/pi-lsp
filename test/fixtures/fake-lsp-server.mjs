@@ -125,11 +125,17 @@ function handle(message) {
         write({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: process.env.FAKE_ERROR } });
         return;
       }
-      write({ jsonrpc: "2.0", id: message.id, result: envResult("FAKE_DEFINITION") ?? [] });
+      const result = envResult("FAKE_DEFINITION") ?? [];
+      const delayMs = Number(process.env.FAKE_REQUEST_DELAY_MS ?? 0);
+      if (delayMs > 0) setTimeout(() => write({ jsonrpc: "2.0", id: message.id, result }), delayMs);
+      else write({ jsonrpc: "2.0", id: message.id, result });
       return;
     }
     if (message.method === "textDocument/typeDefinition" || message.method === "textDocument/implementation") {
-      write({ jsonrpc: "2.0", id: message.id, result: envResult("FAKE_DEFINITION") ?? [] });
+      const result = envResult("FAKE_DEFINITION") ?? [];
+      const delayMs = Number(process.env.FAKE_REQUEST_DELAY_MS ?? 0);
+      if (delayMs > 0) setTimeout(() => write({ jsonrpc: "2.0", id: message.id, result }), delayMs);
+      else write({ jsonrpc: "2.0", id: message.id, result });
       return;
     }
     if (message.method === "textDocument/references") {

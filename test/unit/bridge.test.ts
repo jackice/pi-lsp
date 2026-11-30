@@ -178,13 +178,15 @@ describe("Pi bridge", () => {
     const tool = host.tools.get("lsp");
     if (tool === undefined) throw new Error("missing tool");
     const toolContext = context(root) as unknown as ExtensionToolContext;
+    const updates: Array<{ details: unknown }> = [];
     const result = await tool.execute(
       "id",
       { action: "definition", file: "src/main.ts", line: 1, column: 7 },
       undefined,
-      undefined,
+      (partial) => updates.push(partial),
       toolContext,
     );
+    expect(updates[0]?.details).toMatchObject({ kind: "pi-lsp", status: "pending", action: "definition" });
     expect(result.isError).toBe(false);
     expect(result.content[0]).toMatchObject({ type: "text", text: "src/main.ts:1:7" });
     expect(result.details).toMatchObject({ kind: "pi-lsp", version: 1, action: "definition" });

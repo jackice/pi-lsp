@@ -18,7 +18,7 @@ import {
 } from "../config.js";
 import { canonicalize, displayPath, isInside } from "../core/paths.js";
 import { QueryService, type QueryAction, type QueryContext, type QueryResponse } from "../core/query.js";
-import { buildDetails } from "../core/result-details.js";
+import { buildDetails, buildPendingDetails } from "../core/result-details.js";
 import { HARD_OUTPUT_BYTES, SnapshotPager, boundText } from "../core/result.js";
 import { ServerManager } from "../core/server-manager.js";
 import { MutationBatcher, extractChangedPaths } from "./mutation.js";
@@ -127,7 +127,7 @@ class Bridge {
         if (this.owner?.enabled === true) return undefined;
         return { hiddenDeclarations: [LSP_TOOL] };
       },
-      execute: async (_toolCallId, params, signal, _onUpdate, ctx) => this.execute(params, signal, ctx),
+      execute: async (_toolCallId, params, signal, onUpdate, ctx) => this.execute(params, signal, onUpdate, ctx),
     });
     this.pi.registerCommand(LSP_TOOL, {
       description: "Enable, disable, or inspect the LSP tool (/lsp on|off|status)",
@@ -273,6 +273,7 @@ class Bridge {
   private async execute(
     params: LspToolInput,
     signal: AbortSignal | undefined,
+    onUpdate: ((partial: { content: Array<{ type: "text"; text: string }>; details: unknown }) => void) | undefined,
     ctx: ExtensionContext,
   ): Promise<{ content: Array<{ type: "text"; text: string }>; details: unknown; isError?: boolean }> {
     const owner = this.owner;
@@ -292,6 +293,14 @@ class Bridge {
     const validation = validateInput(params);
     if (validation !== undefined) return textResult(validation, true);
     const runId = owner.runId;
+    try {
+      onUpdate?.({
+        content: [{ type: "text", text: `lsp ${params.action} in progress` }],
+        details: buildPendingDetails(params.action as QueryAction),
+      });
+    } catch {
+      // 部分结果回调失败不影响最终查询。
+    }
     const abort = new AbortController();
     const onAbort = (): void => abort.abort();
     if (signal !== undefined) signal.addEventListener("abort", onAbort, { once: true });

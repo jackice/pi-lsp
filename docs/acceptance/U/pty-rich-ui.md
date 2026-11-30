@@ -1,6 +1,6 @@
 # PTY rich UI acceptance
 
-Environment: macOS arm64, Pi 1.7.0, `@jackice/pi-lsp@0.1.1`, `@jackice/pi-ui@0.9.1`, tmux 3.8,
+Environment: macOS arm64, Pi 1.7.0, `@jackice/pi-lsp@0.1.2`, `@jackice/pi-ui@0.9.1`, tmux 3.8,
 120×40 then 80×30, real Go fixture, model `gpt-6-luna`.
 
 The TUI was run with only the `lsp` tool enabled (`--tools lsp`) so the model must exercise the LSP
@@ -16,6 +16,9 @@ path.
 | error status | `pty-error.txt` | `✗` card with `status: error`, body `line 999 is outside the file` |
 | history replay | `pty-history-replay.txt` | after `/quit` and resuming the same session ID, the stored details render as the same rich card without a new tool call |
 | no optional UI | `pty-fallback-no-pi-ui.txt` | plain text `main.go:7:18`, no Panel border; tool status unchanged |
+| partial → final | `pty-partial-stream.txt` | first a `○` card with `query in progress`, then replaced by the `✓` final card |
+| runtime cancel | `pty-cancel-pending.txt`, `pty-cancel.txt` | pending `○` card, then after Escape a `?` card with `status: cancelled`; no late final result |
+| live theme switch | `pty-theme-before-ansi.txt`, `pty-theme-after-ansi.txt` | same card text, border/title SGR changes from truecolor `38;2;95;168;204` / `38;2;104;183;141` to 256-color `38;5;4` / `38;5;2` |
 
 The rich card is distinguished from the text fallback by the Panel border (`╭ … ╮`, `╰ … ╯`) and the
 `lsp definition` title; the fallback transcript contains neither.
@@ -37,7 +40,6 @@ same session uses the bounded text fallback.
 
 ## Not covered
 
-- Partial streaming result before completion (the tool resolves quickly; no partial frame observed).
-- Cancel from the TUI while a query is running.
-- Theme switch during a live card.
 - 1000-card heap replay (unit-level renderer tests and details bounds cover the non-PTY part).
+- Cancellation at every protocol phase (startup handshake, pull diagnostics); the live cancel covers an
+  in-flight query request.

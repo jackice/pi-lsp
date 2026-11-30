@@ -64,6 +64,16 @@ const LOCATION_ACTIONS: ReadonlySet<QueryAction> = new Set([
   "references",
 ]);
 
+export function buildPendingDetails(action: QueryAction, message = "query in progress"): DetailsV1 {
+  return {
+    kind: "pi-lsp",
+    version: DETAILS_VERSION,
+    action,
+    status: "pending",
+    snapshot: { kind: "message", message: clip(message, DETAILS_MAX_MESSAGE_BYTES) },
+  };
+}
+
 /** 从有界业务结果构造纯 JSON 快照；不包含协议对象、句柄或全量响应。 */
 export function buildDetails(
   response: QueryResponse,

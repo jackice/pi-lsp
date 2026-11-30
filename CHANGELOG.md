@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Emit one bounded pending `details` snapshot through `onUpdate` before a query runs, so the TUI
+  shows a pending card and replaces it with the final result. Cancellation yields a cancelled card.
+
 ## 0.1.1
 
 - Rich UI now loads only `@jackice/pi-ui/views/lsp`; the viewer no longer requires the pi-ui root
