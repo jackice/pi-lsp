@@ -1,0 +1,23 @@
+{
+  "capturedAt": "2026-11-30T04:56:09Z",
+  "platform": "Darwin arm64",
+  "node": "v25.9.0",
+  "npm": "11.15.0",
+  "pi": "1.7.0",
+  "piPackage": "1.7.0",
+  "piTui": "1.7.0",
+  "piUi": "0.9.0",
+  "hashline": "0.1.2",
+  "piToolUi": "1.2.3",
+  "piUiDevelopCommit": "f11647c0cd12b7e0f9ff6c322bfc2255d9f556d4",
+  "piToolUiMainCommit": "047f29ef7c53feb4e042d68711f3caca42095cca",
+  "javaDefault": "openjdk version \"17.0.20.1\" 2026-08-18",
+  "java26": "openjdk version \"26.0.2\" 2026-07-21",
+  "gopls": "golang.org/x/tools/gopls v0.23.0",
+  "basedpyright": "basedpyright 1.39.9",
+  "rustAnalyzer": "rust-analyzer 1.97.1 (8bab26f4 2026-07-14)",
+  "typescriptLanguageServer": "5.3.0",
+  "jdtls": "1.60.0-SNAPSHOT (handshake evidence)",
+  "vscodeJsonrpc": "10.0.2",
+  "vscodeLanguageserverProtocol": "3.18.7"
+}

@@ -1,0 +1,32 @@
+{
+  "status": "ok",
+  "command": "/Users/jackice/.local/share/nvim/mason/bin/jdtls -data /tmp/pi-lsp-g0-jdtls2",
+  "cwd": "/Users/jackice/dev/src/github.com/jackice/pi-lsp",
+  "elapsedMs": 978,
+  "serverInfo": {
+    "name": "JDT Language Server (Standard)",
+    "version": "1.60.0-SNAPSHOT"
+  },
+  "capabilities": {
+    "textDocumentSync": {
+      "openClose": true,
+      "change": 2,
+      "save": {
+        "includeText": true
+      }
+    },
+    "hover": true,
+    "definition": true,
+    "typeDefinition": true,
+    "implementation": true,
+    "references": true,
+    "documentSymbol": true,
+    "workspaceSymbol": true,
+    "diagnosticProvider": null,
+    "workspaceFolders": {
+      "supported": true,
+      "changeNotifications": true
+    }
+  },
+  "stderrTail": "ss org.sonatype.plexus.components.sec.dispatcher.DefaultSecDispatcher has been mutated reflectively by class org.eclipse.sisu.bean.BeanPropertyField in unnamed module @357dc8ae (file:/Users/jackice/.local/share/nvim/mason/packages/jdtls/configuration/org.eclipse.osgi/66/0/.cp/jars/org.eclipse.sisu.inject-0.9.0.M4.jar)\nWARNING: Use --enable-final-field-mutation=ALL-UNNAMED to avoid a warning\nWARNING: Mutating final fields will be blocked in a future release unless final field mutation is enabled\n"
+}

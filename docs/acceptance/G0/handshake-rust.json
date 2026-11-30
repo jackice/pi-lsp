@@ -1,0 +1,34 @@
+{
+  "status": "ok",
+  "command": "rust-analyzer",
+  "cwd": "/Users/jackice/dev/src/github.com/jackice/pi-lsp/fixtures/rust",
+  "elapsedMs": 26,
+  "serverInfo": {
+    "name": "rust-analyzer",
+    "version": "1.97.1 (8bab26f4 2026-07-14)"
+  },
+  "capabilities": {
+    "textDocumentSync": {
+      "openClose": true,
+      "change": 2,
+      "save": {}
+    },
+    "hover": true,
+    "definition": true,
+    "typeDefinition": true,
+    "implementation": true,
+    "references": true,
+    "documentSymbol": true,
+    "workspaceSymbol": true,
+    "diagnosticProvider": {
+      "identifier": "rust-analyzer",
+      "interFileDependencies": true,
+      "workspaceDiagnostics": false
+    },
+    "workspaceFolders": {
+      "supported": true,
+      "changeNotifications": true
+    }
+  },
+  "stderrTail": ""
+}

@@ -1,0 +1,61 @@
+{
+  "name": "@jackice/pi-lsp",
+  "version": "0.0.0",
+  "description": "Low-token static semantic queries and file diagnostics for Pi via language servers.",
+  "type": "module",
+  "license": "MIT",
+  "author": "jackice",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jackice/pi-lsp.git"
+  },
+  "pi": {
+    "extensions": [
+      "./dist/index.js"
+    ]
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "oxlint src test",
+    "test": "vitest run",
+    "test:unit": "vitest run test/unit",
+    "test:protocol": "vitest run test/protocol",
+    "test:integration": "vitest run test/integration",
+    "test:e2e": "vitest run test/e2e",
+    "bench": "tsx test/bench/run.ts",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "vscode-jsonrpc": "10.0.2",
+    "vscode-languageserver-protocol": "3.18.7"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.7.0",
+    "@jackice/pi-ui": "^0.9.0"
+  },
+  "peerDependenciesMeta": {
+    "@jackice/pi-ui": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-tui": "1.7.0",
+    "@jackice/pi-ui": "0.9.0",
+    "@types/node": "^24.0.0",
+    "oxlint": "1.95.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "3.2.0"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "status": "ok",
+  "command": "/Users/jackice/.local/share/nvim/mason/bin/typescript-language-server --stdio",
+  "cwd": "/Users/jackice/dev/src/github.com/jackice/pi-lsp/fixtures/typescript",
+  "elapsedMs": 50,
+  "serverInfo": null,
+  "capabilities": {
+    "textDocumentSync": 2,
+    "hover": true,
+    "definition": true,
+    "typeDefinition": true,
+    "implementation": true,
+    "references": true,
+    "documentSymbol": true,
+    "workspaceSymbol": true,
+    "diagnosticProvider": null,
+    "workspaceFolders": null
+  },
+  "stderrTail": ""
+}
