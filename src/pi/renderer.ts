@@ -21,8 +21,19 @@ interface RichView extends Component {
 
 interface PiUiModules {
   LspView: new (theme: unknown, props: { model: LspViewModelLike; expanded: boolean }) => RichView;
-  fromPiTheme: (theme: unknown) => unknown;
 }
+
+const TONE_TO_TOKEN = {
+  text: "text",
+  muted: "muted",
+  accent: "accent",
+  success: "success",
+  warning: "warning",
+  error: "error",
+  border: "border",
+  added: "success",
+  removed: "error",
+} as const;
 
 interface CachedView {
   details: unknown;
@@ -36,13 +47,12 @@ let modules: PiUiModules | null | undefined;
 function loadModules(): PiUiModules | undefined {
   if (modules !== undefined) return modules ?? undefined;
   try {
-    const root: unknown = require("@jackice/pi-ui");
     const views: unknown = require("@jackice/pi-ui/views/lsp");
-    if (!hasLspView(views) || !hasFromPiTheme(root)) {
+    if (!hasLspView(views)) {
       modules = null;
       return undefined;
     }
-    modules = { LspView: views.LspView, fromPiTheme: root.fromPiTheme };
+    modules = { LspView: views.LspView };
     return modules;
   } catch {
     modules = null;
@@ -54,8 +64,24 @@ function hasLspView(value: unknown): value is { LspView: PiUiModules["LspView"] 
   return typeof value === "object" && value !== null && typeof Reflect.get(value, "LspView") === "function";
 }
 
-function hasFromPiTheme(value: unknown): value is { fromPiTheme: PiUiModules["fromPiTheme"] } {
-  return typeof value === "object" && value !== null && typeof Reflect.get(value, "fromPiTheme") === "function";
+function adaptTheme(theme: Theme): { fg(tone: string, text: string): string; bold(text: string): string } {
+  return {
+    fg(tone: string, text: string): string {
+      const token = TONE_TO_TOKEN[tone as keyof typeof TONE_TO_TOKEN] ?? tone;
+      try {
+        return theme.fg(token as never, text);
+      } catch {
+        return text;
+      }
+    },
+    bold(text: string): string {
+      try {
+        return theme.bold(text);
+      } catch {
+        return text;
+      }
+    },
+  };
 }
 
 export function renderLspCall(args: LspToolInput, _theme: Theme, _context: RenderContext): Component {
@@ -99,7 +125,7 @@ function createView(
   model: LspViewModelLike,
   expanded: boolean,
 ): RichView {
-  return new loaded.LspView(loaded.fromPiTheme(theme), { model, expanded });
+  return new loaded.LspView(adaptTheme(theme), { model, expanded });
 }
 
 function safeView(view: RichView, fallbackText: string): Component {

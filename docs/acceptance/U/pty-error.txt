@@ -14,8 +14,6 @@
 
  main.go:7:18
 
- Tool output: expanded
-
 
  Use the lsp tool with action=definition, file=main.go, line=999, column=1.
  Reply with the result.

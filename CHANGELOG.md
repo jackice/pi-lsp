@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- Rich UI now loads only `@jackice/pi-ui/views/lsp`; the viewer no longer requires the pi-ui root
+  export or a physical `@earendil-works/pi-tui` copy. This avoids shadowing Pi's host modules while
+  keeping the bounded text fallback.
+
 ## 0.1.0
 
 Initial P0 implementation.

@@ -1,6 +1,6 @@
 # PTY rich UI acceptance
 
-Environment: macOS arm64, Pi 1.7.0, `@jackice/pi-lsp@0.1.0`, `@jackice/pi-ui@0.9.1`, tmux 3.8,
+Environment: macOS arm64, Pi 1.7.0, `@jackice/pi-lsp@0.1.1`, `@jackice/pi-ui@0.9.1`, tmux 3.8,
 120×40 then 80×30, real Go fixture, model `gpt-6-luna`.
 
 The TUI was run with only the `lsp` tool enabled (`--tools lsp`) so the model must exercise the LSP
@@ -31,8 +31,9 @@ tmux send-keys -t pilsp "Use the lsp tool with action=definition, file=main.go, 
 tmux capture-pane -p -S -300 -t pilsp
 ```
 
-The optional UI package was installed as a nested dependency of the loaded extension so Pi's own
-host modules were not shadowed. Without it, the same session uses the bounded text fallback.
+Only `@jackice/pi-ui@0.9.1` was installed at the agent package root. No physical
+`@earendil-works/pi-tui` copy was present, so Pi's host modules were not shadowed. Without pi-ui, the
+same session uses the bounded text fallback.
 
 ## Not covered
 
