@@ -61,4 +61,8 @@ Evidence: `G4/clean-install.json` (`@jackice/pi-lsp@0.1.0` tarball SHA-256
 `8a7552c52f43e625d37ccc455a809b363796486e9e1e6aec5648d5dec1a1fa87`). This is a local-directory
 install of an extracted npm tarball; registry install, rollback rehearsal, U08 with pi-tool-ui
 1.2.3 coexistence and rollback are evidenced in `G4/u08.json` (JSON-mode execution; visual TUI and
-exact peer resolution still NOT_RUN). Registry publish and final signing are still NOT_RUN.
+exact peer resolution still NOT_RUN).
+
+Registry release: `@jackice/pi-lsp@0.1.0` is published on npm `latest` and verified with
+`pi install npm:@jackice/pi-lsp`, a live Go definition (`main.go:7:18`), and `pi remove`. Evidence:
+`G4/registry-install.json` (shasum `5eff58fd3b74c7584015a1945cbb098e4ca83515`).

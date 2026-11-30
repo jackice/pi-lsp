@@ -1,0 +1,24 @@
+{
+  "capturedAt": "2026-11-30T09:13:22Z",
+  "platform": "Darwin arm64",
+  "pi": "1.7.0",
+  "npm": {
+    "name": "@jackice/pi-lsp",
+    "version": "0.1.0",
+    "tag": "latest",
+    "shasum": "5eff58fd3b74c7584015a1945cbb098e4ca83515",
+    "integrity": "sha512-PKYyoy8ejH3FY0msHG3w51+/35zapo0rxZ59chWfUyXRsil82q++viyApZ68qBFAAVwwp8CPVEuAqU/b3rRprg==",
+    "tarball": "https://registry.npmjs.org/@jackice/pi-lsp/-/pi-lsp-0.1.0.tgz"
+  },
+  "install": {
+    "command": "pi install npm:@jackice/pi-lsp",
+    "list": "npm:@jackice/pi-lsp"
+  },
+  "live": {
+    "definition": "main.go:7:18"
+  },
+  "uninstall": {
+    "command": "pi remove npm:@jackice/pi-lsp",
+    "agentEnd": "agent_end"
+  }
+}
