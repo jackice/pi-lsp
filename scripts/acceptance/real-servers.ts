@@ -3,12 +3,12 @@
  * G2 真实语言服务器证据：每语言一次 definition/hover/symbols/diagnostics。
  * 结果写入 docs/acceptance/G2/real-servers.json。
  */
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mergeConfig, parseUserConfig } from "../../src/config.js";
-import { QueryService } from "../../src/core/query.js";
+import { QueryService, type QueryResponse } from "../../src/core/query.js";
 import { ServerManager } from "../../src/core/server-manager.js";
 
 const mason = join(process.env.HOME ?? "", ".local/share/nvim/mason/bin");
@@ -22,6 +22,7 @@ interface AcceptanceCase {
   file: string;
   setup: Array<[string, string]>;
   needle: string;
+  modify: string;
   javaHome?: string;
   startupTimeoutMs?: number;
 }
@@ -53,6 +54,7 @@ const cases: AcceptanceCase[] = [
       ],
     ],
     needle: "Greet())",
+    modify: "\nvar Bad int = \"x\"\n",
   },
   {
     language: "python",
@@ -75,6 +77,7 @@ const cases: AcceptanceCase[] = [
       ],
     ],
     needle: "greet())",
+    modify: "\nbad: int = \"x\"\n",
   },
   {
     language: "rust",
@@ -100,6 +103,7 @@ const cases: AcceptanceCase[] = [
       ],
     ],
     needle: "greet());",
+    modify: "\npub fn bad() -> i32 { \"x\" }\n",
   },
   {
     language: "typescript",
@@ -122,6 +126,7 @@ const cases: AcceptanceCase[] = [
       ],
     ],
     needle: "greet());",
+    modify: "\nconst bad: number = \"x\";\n",
   },
   {
     language: "java",
@@ -151,6 +156,7 @@ const cases: AcceptanceCase[] = [
       ],
     ],
     needle: "greet());",
+    modify: "\nclass Extra { int bad = \"x\"; }\n",
     javaHome: "/opt/homebrew/opt/openjdk",
     startupTimeoutMs: 120_000,
   },
@@ -173,8 +179,9 @@ for (const testCase of selected) {
       await mkdir(dirname(join(root, path)), { recursive: true });
       await writeFile(join(root, path), content);
     }
+    const javaHome = process.env.PI_LSP_JAVA_HOME ?? testCase.javaHome;
     const serverConfig = {
-      ...(testCase.javaHome === undefined ? {} : { javaHome: testCase.javaHome }),
+      ...(javaHome === undefined ? {} : { javaHome }),
       ...(testCase.language === "typescript" && process.env.PI_LSP_TS_TSSERVER !== undefined
         ? { initializationOptions: { tsserver: { path: process.env.PI_LSP_TS_TSSERVER } } }
         : {}),
@@ -215,7 +222,19 @@ for (const testCase of selected) {
     const column = lineText.indexOf(needleBase) + 1;
     const base = { language: testCase.language, file: testCase.file, line: lineIndex + 1, column };
     const startedAt = Date.now();
-    const result = {
+    const result: {
+      language: string;
+      file: string;
+      line: number;
+      column: number;
+      definition: QueryResponse;
+      hover: QueryResponse;
+      symbols: QueryResponse;
+      diagnostics: QueryResponse;
+      elapsedMs: number;
+      servers: Array<{ language: string; state: string; generation: number }>;
+      afterModification?: QueryResponse;
+    } = {
       ...base,
       definition: await query.execute({ action: "definition", ...base }, context),
       hover: await query.execute({ action: "hover", ...base }, context),
@@ -231,6 +250,10 @@ for (const testCase of selected) {
       symbols: result.symbols.status,
       diagnostics: result.diagnostics.status,
     }, elapsedMs: result.elapsedMs }));
+    await appendFile(join(root, testCase.file), testCase.modify);
+    const afterModification = await query.execute({ action: "diagnostics", file: testCase.file }, context);
+    result.afterModification = afterModification;
+    console.log(JSON.stringify({ language: testCase.language, afterModification: afterModification.status, freshness: afterModification.freshness }));
     await manager.dispose();
     query.dispose();
   } finally {

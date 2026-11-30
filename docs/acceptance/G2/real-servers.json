@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-11-30T06:41:11.316Z",
+  "capturedAt": "2026-11-30T07:43:12.832Z",
   "platform": "darwin",
   "arch": "arm64",
   "cases": [
@@ -74,14 +74,32 @@
         "items": [],
         "generation": 1
       },
-      "elapsedMs": 137,
+      "elapsedMs": 122,
       "servers": [
         {
           "language": "go",
           "state": "READY",
           "generation": 1
         }
-      ]
+      ],
+      "afterModification": {
+        "status": "ok",
+        "content": "main.go:14:15 error compiler: cannot use \"x\" (untyped string constant) as int value in variable declaration(IncompatibleAssign)",
+        "freshness": "fresh",
+        "items": [
+          {
+            "path": "main.go",
+            "line": 14,
+            "column": 15,
+            "text": "main.go:14:15 error compiler: cannot use \"x\" (untyped string constant) as int value in variable declaration(IncompatibleAssign)",
+            "severity": "error",
+            "code": "IncompatibleAssign",
+            "message": "cannot use \"x\" (untyped string constant) as int value in variable declaration",
+            "freshness": "fresh"
+          }
+        ],
+        "generation": 1
+      }
     },
     {
       "language": "python",
@@ -154,14 +172,32 @@
         "items": [],
         "generation": 1
       },
-      "elapsedMs": 552,
+      "elapsedMs": 545,
       "servers": [
         {
           "language": "python",
           "state": "READY",
           "generation": 1
         }
-      ]
+      ],
+      "afterModification": {
+        "status": "ok",
+        "content": "main.py:9:12 error basedpyright: Type \"Literal['x']\" is not assignable to declared type \"int\"\n  \"Literal['x']\" is not assignable to \"int\"(reportAssignmentType)",
+        "freshness": "fresh",
+        "items": [
+          {
+            "path": "main.py",
+            "line": 9,
+            "column": 12,
+            "text": "main.py:9:12 error basedpyright: Type \"Literal['x']\" is not assignable to declared type \"int\"\n  \"Literal['x']\" is not assignable to \"int\"(reportAssignmentType)",
+            "severity": "error",
+            "code": "reportAssignmentType",
+            "message": "Type \"Literal['x']\" is not assignable to declared type \"int\"\n  \"Literal['x']\" is not assignable to \"int\"",
+            "freshness": "fresh"
+          }
+        ],
+        "generation": 1
+      }
     },
     {
       "language": "rust",
@@ -236,14 +272,21 @@
         "items": [],
         "generation": 1
       },
-      "elapsedMs": 24,
+      "elapsedMs": 34,
       "servers": [
         {
           "language": "rust",
           "state": "READY",
           "generation": 1
         }
-      ]
+      ],
+      "afterModification": {
+        "status": "ok",
+        "content": "(no results)",
+        "freshness": "fresh",
+        "items": [],
+        "generation": 1
+      }
     },
     {
       "language": "typescript",
@@ -328,14 +371,45 @@
           "diagnostics are unverified"
         ]
       },
-      "elapsedMs": 412,
+      "elapsedMs": 402,
       "servers": [
         {
           "language": "typescript",
           "state": "READY",
           "generation": 1
         }
-      ]
+      ],
+      "afterModification": {
+        "status": "partial",
+        "content": "main.ts:9:7 error typescript: Type 'string' is not assignable to type 'number'.(2322)\nmain.ts:9:7 hint typescript: 'bad' is declared but its value is never read.(6133)",
+        "freshness": "unverified",
+        "items": [
+          {
+            "path": "main.ts",
+            "line": 9,
+            "column": 7,
+            "text": "main.ts:9:7 error typescript: Type 'string' is not assignable to type 'number'.(2322)",
+            "severity": "error",
+            "code": "2322",
+            "message": "Type 'string' is not assignable to type 'number'.",
+            "freshness": "unverified"
+          },
+          {
+            "path": "main.ts",
+            "line": 9,
+            "column": 7,
+            "text": "main.ts:9:7 hint typescript: 'bad' is declared but its value is never read.(6133)",
+            "severity": "hint",
+            "code": "6133",
+            "message": "'bad' is declared but its value is never read.",
+            "freshness": "unverified"
+          }
+        ],
+        "generation": 1,
+        "warnings": [
+          "diagnostics are unverified"
+        ]
+      }
     },
     {
       "language": "java",
@@ -356,7 +430,7 @@
       },
       "hover": {
         "status": "ok",
-        "content": "String e2e.Main.Greeter.greet()\nSource: *[jdt.ls-java-project](file:///private/var/folders/gy/mgqndl815b70zf9p_4spxjw80000gn/T/pi-lsp-e2e-java-oNVm3I/src/main/java/e2e/Main.java#5)*",
+        "content": "String e2e.Main.Greeter.greet()\nSource: *[jdt.ls-java-project](file:///private/var/folders/gy/mgqndl815b70zf9p_4spxjw80000gn/T/pi-lsp-e2e-java-DuklDF/src/main/java/e2e/Main.java#5)*",
         "items": []
       },
       "symbols": {
@@ -431,14 +505,35 @@
           "diagnostics are unverified"
         ]
       },
-      "elapsedMs": 2505,
+      "elapsedMs": 2332,
       "servers": [
         {
           "language": "java",
           "state": "READY",
           "generation": 1
         }
-      ]
+      ],
+      "afterModification": {
+        "status": "partial",
+        "content": "src/main/java/e2e/Main.java:1:1 warning Java: Main.java is a non-project file, only syntax errors are reported(16)",
+        "freshness": "unverified",
+        "items": [
+          {
+            "path": "src/main/java/e2e/Main.java",
+            "line": 1,
+            "column": 1,
+            "text": "src/main/java/e2e/Main.java:1:1 warning Java: Main.java is a non-project file, only syntax errors are reported(16)",
+            "severity": "warning",
+            "code": "16",
+            "message": "Main.java is a non-project file, only syntax errors are reported",
+            "freshness": "unverified"
+          }
+        ],
+        "generation": 1,
+        "warnings": [
+          "diagnostics are unverified"
+        ]
+      }
     }
   ]
 }

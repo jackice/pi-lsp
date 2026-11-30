@@ -25,13 +25,13 @@ Status: PARTIAL. SIGKILL cleanup, TUI PTY replay, and real hashline events are n
 
 `npx tsx scripts/acceptance/real-servers.ts` → `G2/real-servers.json`.
 
-Go, Python, Rust, TypeScript, and Java each returned definition, hover, document symbols, and
-diagnostics on macOS arm64. TS/Java push diagnostics lack a version and are therefore `unverified`.
-Java ran on JDK 26 with an exclusive generated data directory.
+Go, Python, Rust, TypeScript, and Java each returned definition, hover, document symbols,
+diagnostics, a file modification, and post-modification diagnostics on both macOS arm64 and Linux
+x64. TS/Java push diagnostics lack a version and are therefore `unverified`; they are never shown as
+clean. Java runs with an exclusive generated data directory and JDK 21+/26.
 
-Linux x64 unit/protocol/process tests pass in an emulated `linux/amd64` container; TypeScript
-language-server definition/hover/symbols/diagnostics also pass there. Go, Python, Rust, and Java on
-Linux x64 are NOT_RUN, so G2 is not complete.
+Linux evidence: `G2/linux-x64-real-servers.json` and `G2/linux-x64-tests.md` (emulated
+`linux/amd64` container). G2 now covers both declared platforms.
 
 ## G3 — resources and latency
 
@@ -42,6 +42,9 @@ Linux x64 are NOT_RUN, so G2 is not complete.
 - Post-READY crash recovery, in-use document protection, byte-budgeted paging, hashline
   `structuredContent` preservation, protocol-fatal teardown, bounded shutdown hooks, spawn errors,
   target-hash cursor invalidation, and 12 KiB final output bounds are covered by the suite.
+- Token A/B (`G3/token-ab.json`): 5 tasks × 3 rounds × 2 arms, model `gpt-6-luna`. A native tools:
+  12/15 correct, median 2452 tokens. B native+lsp: 12/15 correct, median 2820 tokens. No token
+  benefit was observed on these small tasks; correctness was equal. Savings are not claimed.
 
 Fault injection, 1-second auto-feedback deadline under a real edit, cursor invalidation matrix, and
 Token A/B are not yet complete.
