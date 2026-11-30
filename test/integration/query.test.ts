@@ -118,6 +118,25 @@ describe("QueryService", () => {
     expect(second.pageAction).toBe("references");
   });
 
+  it("serves concurrent queries from one server generation", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, {
+      FAKE_DEFINITION: JSON.stringify([location(harness.file, 0, 6)]),
+    });
+    const results = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        harness.query.execute(
+          { action: "definition", file: "src/main.ts", line: 1, column: 7 },
+          harness.context,
+        ),
+      ),
+    );
+    expect(results.every((result) => result.status === "ok")).toBe(true);
+    const servers = harness.manager.status();
+    expect(servers).toHaveLength(1);
+    expect(servers[0]?.generation).toBe(1);
+  });
+
   it("invalidates cursors when a target file changes", async () => {
     const harness = await setup("const value = 1;\n");
     await writeFile(join(harness.root, "src", "other.ts"), "export const other = 1;\n");

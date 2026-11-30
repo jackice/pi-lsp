@@ -1,0 +1,32 @@
+{
+  "capturedAt": "2026-11-30T07:06:00Z",
+  "pi": "1.7.0",
+  "piToolUi": "1.2.3",
+  "piLspTarball": {
+    "version": "0.1.0",
+    "sha256": "8a7552c52f43e625d37ccc455a809b363796486e9e1e6aec5648d5dec1a1fa87"
+  },
+  "install": {
+    "command": "pi install npm:@jackice/pi-tool-ui@1.2.3 && pi install /tmp/pi-lsp-u08-pkg/package",
+    "list": [
+      "npm:@jackice/pi-tool-ui@1.2.3",
+      "/tmp/pi-lsp-u08-pkg/package"
+    ]
+  },
+  "live": {
+    "mode": "json, --lsp, model gpt-6-luna",
+    "toolCalls": { "lsp": 7, "read": 7 },
+    "lspStatus": "no language servers running",
+    "readPreview": "package main"
+  },
+  "uninstall": {
+    "command": "pi remove /tmp/pi-lsp-u08-pkg/package",
+    "remaining": ["npm:@jackice/pi-tool-ui@1.2.3"],
+    "readAfterUninstall": "ok"
+  },
+  "notVerified": [
+    "Visual TUI rendering of pi-tool-ui five tools (JSON mode only)",
+    "npm ls peer resolution (pi-tool-ui declares exact Pi 1.6.0 peer; host is 1.7.0)",
+    "Physical pi-ui copy count / memory impact"
+  ]
+}

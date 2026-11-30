@@ -175,6 +175,9 @@ for (const testCase of selected) {
     }
     const serverConfig = {
       ...(testCase.javaHome === undefined ? {} : { javaHome: testCase.javaHome }),
+      ...(testCase.language === "typescript" && process.env.PI_LSP_TS_TSSERVER !== undefined
+        ? { initializationOptions: { tsserver: { path: process.env.PI_LSP_TS_TSSERVER } } }
+        : {}),
     };
     const user = parseUserConfig(
       {
@@ -235,4 +238,5 @@ for (const testCase of selected) {
   }
 }
 
-await writeFile(join(outputDir, "real-servers.json"), `${JSON.stringify(report, null, 2)}\n`);
+const evidenceName = process.env.PI_LSP_EVIDENCE_NAME ?? "real-servers.json";
+await writeFile(join(outputDir, evidenceName), `${JSON.stringify(report, null, 2)}\n`);

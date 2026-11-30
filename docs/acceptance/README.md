@@ -19,7 +19,7 @@ Status: PARTIAL. SIGKILL cleanup, TUI PTY replay, and real hashline events are n
 ## G1 — mock/unit/protocol
 
 `npm run typecheck && npm run lint && npm run test:unit && npm run test:protocol` passed locally with
-133 tests. See repository CI and the commands in the release report.
+134 tests. See repository CI and the commands in the release report.
 
 ## G2 — real servers
 
@@ -29,7 +29,9 @@ Go, Python, Rust, TypeScript, and Java each returned definition, hover, document
 diagnostics on macOS arm64. TS/Java push diagnostics lack a version and are therefore `unverified`.
 Java ran on JDK 26 with an exclusive generated data directory.
 
-Linux x64 has not been run; G2 is not complete until it is.
+Linux x64 unit/protocol/process tests pass in an emulated `linux/amd64` container; TypeScript
+language-server definition/hover/symbols/diagnostics also pass there. Go, Python, Rust, and Java on
+Linux x64 are NOT_RUN, so G2 is not complete.
 
 ## G3 — resources and latency
 
@@ -55,4 +57,5 @@ Token A/B are not yet complete.
 Evidence: `G4/clean-install.json` (`@jackice/pi-lsp@0.1.0` tarball SHA-256
 `8a7552c52f43e625d37ccc455a809b363796486e9e1e6aec5648d5dec1a1fa87`). This is a local-directory
 install of an extracted npm tarball; registry install, rollback rehearsal, U08 with pi-tool-ui
-1.2.3, and final signing are still NOT_RUN.
+1.2.3 coexistence and rollback are evidenced in `G4/u08.json` (JSON-mode execution; visual TUI and
+exact peer resolution still NOT_RUN). Registry publish and final signing are still NOT_RUN.
