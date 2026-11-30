@@ -63,6 +63,9 @@ install of an extracted npm tarball; registry install, rollback rehearsal, U08 w
 1.2.3 coexistence and rollback are evidenced in `G4/u08.json` (JSON-mode execution; visual TUI and
 exact peer resolution still NOT_RUN).
 
+Real hashline events (update/no-op/error) are in `LT11/real-hashline.md`; success appends fresh
+diagnostics while preserving `details`, no-op/error append nothing.
+
 Rich UI PTY evidence is in `U/pty-rich-ui.md`: definition card, Ctrl+O, resize to 80×30, error card,
 history replay, and no-pi-ui text fallback in real tmux PTYs.
 
