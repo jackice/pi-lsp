@@ -267,6 +267,51 @@ describe("Pi bridge", () => {
     await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
   });
 
+  it("surfaces cursor and truncation to the model", async () => {
+    const root = await workspace();
+    const agentDir = join(root, "agent");
+    await mkdir(agentDir, { recursive: true });
+    const uri = `file://${join(root, "src", "main.ts")}`;
+    await writeFile(
+      join(agentDir, "lsp.json"),
+      JSON.stringify({
+        servers: {
+          typescript: {
+            command: [process.execPath, fakeServer],
+            env: {
+              FAKE_REFERENCES: JSON.stringify([
+                { uri, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } },
+                { uri, range: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } } },
+              ]),
+            },
+          },
+        },
+      }),
+    );
+    const host = mockHost();
+    createLspExtension({ agentDir })(host.pi);
+    const ctx = context(root);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, ctx);
+    const toggle = host.commands.get("lsp");
+    if (toggle === undefined) throw new Error("missing command");
+    await toggle("on", ctx);
+    const tool = host.tools.get("lsp");
+    if (tool === undefined) throw new Error("missing tool");
+    const result = await tool.execute(
+      "id",
+      { action: "references", file: "src/main.ts", line: 1, column: 7, limit: 1 },
+      undefined,
+      undefined,
+      context(root) as unknown as ExtensionToolContext,
+    );
+    const text = result.content[0]?.type === "text" ? result.content[0].text : "";
+    expect(text).toContain("status: partial");
+    expect(text).toContain("truncated: true");
+    expect(text).toContain("cursor:");
+    expect(text).toContain("action=page");
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
   it("bounds oversized server error messages", async () => {
     const root = await workspace();
     const agentDir = join(root, "agent");
@@ -277,7 +322,7 @@ describe("Pi bridge", () => {
         servers: {
           typescript: {
             command: [process.execPath, fakeServer],
-            env: { FAKE_ERROR: "x".repeat(40_000) },
+            env: { FAKE_ERROR: "\u001B[31m" + "x".repeat(40_000) },
           },
         },
       }),
@@ -300,6 +345,7 @@ describe("Pi bridge", () => {
     );
     const text = result.content[0]?.type === "text" ? result.content[0].text : "";
     expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(12 * 1024);
+    expect(text).not.toContain("\u001B");
     expect(result.isError).toBe(true);
     await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
   });

@@ -112,6 +112,7 @@ export class SnapshotPager {
       return { status: "stale", items: [], records: [], truncated: false };
     }
     if (!stillValid()) return { status: "stale", items: [], records: [], truncated: false };
+    const recordStart = entry.offset;
     const window = entry.items.slice(entry.offset, entry.offset + limit);
     const items: string[] = [];
     let used = 0;
@@ -132,7 +133,7 @@ export class SnapshotPager {
     return {
       status: "ok",
       items,
-      records: entry.records.slice(entry.offset, nextOffset),
+      records: entry.records.slice(recordStart, nextOffset),
       ...(truncated ? { nextCursor: cursor } : {}),
       truncated,
     };

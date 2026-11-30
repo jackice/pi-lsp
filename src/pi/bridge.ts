@@ -196,7 +196,7 @@ class Bridge {
         outcome = { ok: true, message: "lsp already enabled" };
         return;
       }
-      this.unreclaimedPids = this.unreclaimedPids.filter(alivePid);
+      this.unreclaimedPids = this.unreclaimedPids.filter(aliveProcessGroup);
       if (this.unreclaimedPids.length > 0) {
         outcome = {
           ok: false,
@@ -256,7 +256,7 @@ class Bridge {
       for (const status of owner.manager.status()) {
         if (status.cleanupFailed && status.pid !== undefined) this.unreclaimedPids.push(status.pid);
       }
-      this.unreclaimedPids = [...new Set(this.unreclaimedPids)].filter(alivePid);
+      this.unreclaimedPids = [...new Set(this.unreclaimedPids)].filter(aliveProcessGroup);
       const failed = this.unreclaimedPids.length > 0;
       this.owner = undefined;
       if (failed) outcome = { ok: false, message: `lsp disabled; cleanup failed (${reason})` };
@@ -328,11 +328,17 @@ class Bridge {
         context,
       );
       if (this.owner?.runId !== runId) return textResult("lsp owner changed; result discarded", true);
-      const bounded = boundText(result.content, HARD_OUTPUT_BYTES);
+      const meta: string[] = [];
+      if (result.status !== "ok") meta.push(`status: ${result.status}`);
+      if (result.truncated === true) meta.push("truncated: true");
+      if (result.nextCursor !== undefined) meta.push(`cursor: ${result.nextCursor} (use action=page)`);
+      for (const warning of result.warnings ?? []) meta.push(`warning: ${warning}`);
+      const modelText = `${meta.length === 0 ? "" : `${meta.join("\n")}\n`}${result.content}`;
+      const bounded = boundText(modelText, HARD_OUTPUT_BYTES);
       const response = bounded.truncated ? { ...result, content: bounded.text, truncated: true } : result;
       const action = response.pageAction ?? (params.action as QueryAction);
       return {
-        content: [{ type: "text", text: response.content }],
+        content: [{ type: "text", text: bounded.text }],
         details: buildDetails(
           response,
           action,
@@ -503,11 +509,16 @@ function textResult(text: string, isError: boolean): { content: Array<{ type: "t
   return { content: [{ type: "text", text: boundText(text, HARD_OUTPUT_BYTES).text }], details: undefined, isError };
 }
 
-function alivePid(pid: number): boolean {
+function aliveProcessGroup(pid: number): boolean {
   try {
-    process.kill(pid, 0);
+    process.kill(-pid, 0);
     return true;
   } catch {
-    return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
   }
 }

@@ -51,6 +51,19 @@ describe("SnapshotPager", () => {
     expect(second.truncated).toBe(false);
   });
 
+  it("returns the matching structured records for intermediate pages", () => {
+    const pager = new SnapshotPager();
+    const records = [{ n: 1 }, { n: 2 }, { n: 3 }];
+    const pagination = pager.create(binding, ["a", "b", "c"], 0, records);
+    if (pagination === "too_large") throw new Error("unexpected");
+    const first = pager.page(pagination.cursor!, binding, 1);
+    expect(first.records).toEqual([{ n: 1 }]);
+    const second = pager.page(first.nextCursor!, binding, 1);
+    expect(second.records).toEqual([{ n: 2 }]);
+    const third = pager.page(second.nextCursor!, binding, 1);
+    expect(third.records).toEqual([{ n: 3 }]);
+  });
+
   it("checks external target validity", () => {
     const pager = new SnapshotPager();
     const pagination = pager.create(binding, ["a", "b"], 1);

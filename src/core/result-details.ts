@@ -136,12 +136,11 @@ export function buildDetails(
     snapshot,
   };
   const rawCount = response.items?.length ?? 0;
-  if (response.truncated === true || rawCount > DETAILS_MAX_RECORDS) {
+  if (response.truncated === true || rawCount > DETAILS_MAX_RECORDS || response.nextCursor !== undefined) {
     details.truncation = {
       truncated: true,
       shown: recordCount(snapshot),
-      ...(rawCount > 0 ? { total: rawCount } : {}),
-      ...(response.nextCursor === undefined && rawCount === 0 ? { unknownTotal: true } : {}),
+      unknownTotal: true,
     };
   }
   return boundDetails(details);

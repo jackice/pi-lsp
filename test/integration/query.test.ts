@@ -250,6 +250,17 @@ describe("QueryService", () => {
     expect(result.content).toContain("not necessarily clean");
   });
 
+  it("refuses reload for a disabled language", async () => {
+    const harness = await setup("const value = 1;\n");
+    harness.context.config = {
+      ...harness.context.config,
+      disabledLanguages: new Set(["typescript"] as const),
+    };
+    const result = await harness.query.execute({ action: "reload", file: "src/main.ts" }, harness.context);
+    expect(result).toMatchObject({ status: "denied" });
+    expect(result.content).toContain("disabled");
+  });
+
   it("reports unsupported file types and missing files", async () => {
     const harness = await setup("x\n");
     await writeFile(join(harness.root, "a.xyz"), "x");

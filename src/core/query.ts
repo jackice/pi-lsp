@@ -478,6 +478,12 @@ export class QueryService {
   private async reload(input: QueryInput, context: QueryContext): Promise<QueryResponse> {
     const file = await this.resolveFile(context, input.file);
     if ("status" in file) return file;
+    if (context.config.projectDisabled) {
+      return error("denied", "E_DENIED", "LSP is disabled by project configuration");
+    }
+    if (context.config.disabledLanguages.has(file.language)) {
+      return error("denied", "E_DENIED", `${file.language} is disabled by configuration`);
+    }
     const configuredRoot = context.config.roots[file.language];
     let rootPath: string | undefined;
     if (configuredRoot !== undefined) {
@@ -978,7 +984,8 @@ function normalizeLimit(limit: number | undefined): number {
 }
 
 function error(status: Status, code: string, message: string, retryable = false): QueryResponse {
-  return { status, content: message, code, message, retryable, items: [] };
+  const safe = sanitize(message);
+  return { status, content: safe, code, message: safe, retryable, items: [] };
 }
 
 function fromManagerError(errorValue: { code: ManagerErrorCode; message: string; retryable: boolean }): QueryResponse {

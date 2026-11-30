@@ -83,6 +83,16 @@ describe("details V1", () => {
     expect(details.snapshot).toEqual({ kind: "message", message: "reloaded" });
   });
 
+  it("does not fabricate a total for truncated pages", () => {
+    const details = buildDetails(
+      { status: "partial", content: "", truncated: true, nextCursor: "c", items: [location(0)] },
+      "references",
+      1,
+    );
+    expect(details.truncation).toMatchObject({ truncated: true, shown: 1, unknownTotal: true });
+    expect(details.truncation).not.toHaveProperty("total");
+  });
+
   it("does not drop the envelope when status is non-ok", () => {
     const details = buildDetails({ status: "timeout", content: "slow", items: [] }, "references", 10);
     expect(details).toMatchObject({ kind: "pi-lsp", version: 1, status: "timeout", action: "references" });

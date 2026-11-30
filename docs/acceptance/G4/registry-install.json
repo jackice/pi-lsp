@@ -1,22 +1,22 @@
 {
-  "capturedAt": "2026-11-30T11:11:46Z",
+  "capturedAt": "2026-11-30T12:08:36Z",
   "platform": "Darwin arm64",
   "pi": "1.7.0",
   "npm": {
     "name": "@jackice/pi-lsp",
-    "version": "0.1.2",
+    "version": "0.1.3",
     "tag": "latest",
-    "shasum": "228cc20a02ebee3b45baa3230a8cd63499553772",
-    "integrity": "sha512-3RfdywX9ol6xGBXpLK4EsEtIOS6mjgvOtCFWnzWcAV/TngknHMjCIHlqy2KP5622xLdqp60AQtvu/dH5q4we0w==",
-    "tarball": "https://registry.npmjs.org/@jackice/pi-lsp/-/pi-lsp-0.1.2.tgz"
+    "shasum": "1a934379a4dbcd7aa9cc1341e1072048a2856b50",
+    "integrity": "sha512-+zJNPLlNL3ZtcFMu4VWloBbmisv+yZSztK+uUQcxyKKWRQiFOqfbzC370UQmIH5CoEID5y7mRfH7wUApuQqtUg==",
+    "tarball": "https://registry.npmjs.org/@jackice/pi-lsp/-/pi-lsp-0.1.3.tgz"
   },
   "install": {
-    "command": "pi install npm:@jackice/pi-lsp@0.1.2",
+    "command": "pi install npm:@jackice/pi-lsp@0.1.3",
     "optionalUi": "npm install --prefix <agent>/npm --no-save @jackice/pi-ui@0.9.1"
   },
   "live": {
-    "ptyRichUi": "U/pty-rich-ui.md",
     "definition": "main.go:7:18",
+    "ptyRichUi": "U/pty-rich-ui.md",
     "partialCancelTheme": "covered"
   },
   "uninstall": {

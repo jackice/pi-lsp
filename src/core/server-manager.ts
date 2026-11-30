@@ -109,6 +109,7 @@ interface Instance extends ServerView {
   process: ManagedProcess;
   dataDir: DataDirLease | undefined;
   cleanupFailed: boolean;
+  stopPromise?: Promise<void>;
 }
 
 interface StartAttempt {
@@ -159,6 +160,7 @@ export class ServerManager {
   private readonly failures = new Map<string, FailureRecord>();
   private readonly generations = new Map<string, number>();
   private readonly orphans: ServerStatus[] = [];
+  private readonly orphanByKey = new Map<string, ServerStatus>();
   private reserved = 0;
   private disposed = false;
   private startChain: Promise<unknown> = Promise.resolve();
@@ -182,6 +184,9 @@ export class ServerManager {
   async acquire(request: AcquireRequest, signal?: AbortSignal): Promise<AcquireResult> {
     if (this.disposed) return { ok: false, error: new ManagerError("E_DISPOSED", "server manager disposed") };
     const key = this.serverKey(request);
+    if (this.blockOrphan(key)) {
+      return { ok: false, error: new ManagerError("E_BUSY", "previous server process group is not reaped") };
+    }
     const existing = this.instances.get(key);
     if (existing !== undefined && existing.state === "READY") return { ok: true, lease: this.makeLease(existing) };
     if (existing !== undefined && existing.state === "STOPPING") {
@@ -213,6 +218,9 @@ export class ServerManager {
   async reload(request: AcquireRequest, signal?: AbortSignal): Promise<AcquireResult> {
     clearResolutionCache();
     const key = this.serverKey(request);
+    if (this.blockOrphan(key)) {
+      return { ok: false, error: new ManagerError("E_BUSY", "previous server process group is not reaped") };
+    }
     const existing = this.instances.get(key);
     if (existing !== undefined) await this.stopInstance(existing, "reload");
     return this.acquire(request, signal);
@@ -241,7 +249,9 @@ export class ServerManager {
     const attempts = [...this.attempts.values()];
     for (const attempt of attempts) attempt.controller.abort();
     await Promise.allSettled(attempts.map((attempt) => attempt.promise));
-    await Promise.allSettled([...this.instances.values()].map((instance) => this.stopInstance(instance, "dispose")));
+    const stopping = [...this.instances.values()];
+    await Promise.allSettled(stopping.map((instance) => this.stopInstance(instance, "dispose")));
+    await Promise.allSettled(stopping.map((instance) => instance.stopPromise).filter((promise): promise is Promise<void> => promise !== undefined));
   }
 
   private serverKey(request: AcquireRequest): string {
@@ -520,7 +530,7 @@ export class ServerManager {
       if (clean) {
         this.reserved = Math.max(0, this.reserved - 1);
       } else if (processHandle !== undefined) {
-        this.orphans.push({
+        this.recordOrphan({
           key,
           language: request.language,
           root: request.root,
@@ -560,7 +570,14 @@ export class ServerManager {
     }
   }
 
-  private async stopInstance(instance: Instance, reason: string): Promise<void> {
+  private stopInstance(instance: Instance, reason: string): Promise<void> {
+    if (instance.stopPromise !== undefined) return instance.stopPromise;
+    if (instance.state === "STOPPING" || instance.state === "STOPPED") return Promise.resolve();
+    instance.stopPromise = this.stopInstanceNow(instance, reason);
+    return instance.stopPromise;
+  }
+
+  private async stopInstanceNow(instance: Instance, reason: string): Promise<void> {
     if (instance.state === "STOPPING" || instance.state === "STOPPED") return;
     instance.state = "STOPPING";
     this.logger.info(`stopping ${instance.language} server (${reason}) generation ${instance.generation}`);
@@ -582,7 +599,7 @@ export class ServerManager {
       instance.cleanupFailed = true;
       instance.state = "STOPPED";
       if (this.instances.get(instance.key) === instance) this.instances.delete(instance.key);
-      this.orphans.push({
+      this.recordOrphan({
         key: instance.key,
         language: instance.language,
         root: instance.root,
@@ -607,7 +624,7 @@ export class ServerManager {
     if (instance.state !== "READY") return;
     instance.state = "STOPPING";
     this.recordFailure(instance.key);
-    void this.cleanupCrashed(instance);
+    instance.stopPromise = this.cleanupCrashed(instance);
   }
 
   private async cleanupCrashed(instance: Instance): Promise<void> {
@@ -621,7 +638,7 @@ export class ServerManager {
       return;
     }
     instance.cleanupFailed = true;
-    this.orphans.push({
+    this.recordOrphan({
       key: instance.key,
       language: instance.language,
       root: instance.root,
@@ -645,6 +662,22 @@ export class ServerManager {
       nextAttemptAt: now + backoff,
       cooldownUntil: count >= 4 ? now + 60_000 : 0,
     });
+  }
+
+  private recordOrphan(status: ServerStatus): void {
+    this.orphans.push(status);
+    this.orphanByKey.set(status.key, status);
+  }
+
+  private blockOrphan(key: string): boolean {
+    const orphan = this.orphanByKey.get(key);
+    if (orphan === undefined) return false;
+    if (orphan.pid !== undefined && groupAlive(orphan.pid)) return true;
+    this.orphanByKey.delete(key);
+    const index = this.orphans.indexOf(orphan);
+    if (index !== -1) this.orphans.splice(index, 1);
+    this.reserved = Math.max(0, this.reserved - 1);
+    return false;
   }
 
   private async waitForStop(instance: Instance): Promise<boolean> {
@@ -674,6 +707,20 @@ function configurationFor(options: JsonValue | undefined, section: string | unde
   if (options === undefined) return null;
   if (section === undefined || section === language || section.startsWith(language)) return options;
   return null;
+}
+
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
 }
 
 function cancelled(): ManagerError {

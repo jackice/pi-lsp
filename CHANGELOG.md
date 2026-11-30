@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.3
+
+- Surface `status`, `truncated`, cursor, and warnings in the model-facing tool text so `page` is
+  usable end to end.
+- Fix intermediate-page structured records, report unknown totals instead of the shown count, and
+  sanitize server error text.
+- Block same-key restarts while an unreclaimed process group exists, await in-flight stops on
+  dispose, and check process-group liveness before re-enabling.
+- Apply user/project language-disable vetoes to `reload`.
+
 ## 0.1.2
 
 - Emit one bounded pending `details` snapshot through `onUpdate` before a query runs, so the TUI
