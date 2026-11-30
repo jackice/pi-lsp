@@ -63,6 +63,9 @@ install of an extracted npm tarball; registry install, rollback rehearsal, U08 w
 1.2.3 coexistence and rollback are evidenced in `G4/u08.json` (JSON-mode execution; visual TUI and
 exact peer resolution still NOT_RUN).
 
+Rich UI PTY evidence is in `U/pty-rich-ui.md`: definition card, Ctrl+O, resize to 80×30, error card,
+history replay, and no-pi-ui text fallback in real tmux PTYs.
+
 Registry release: `@jackice/pi-lsp@0.1.0` is published on npm `latest` and verified with
 `pi install npm:@jackice/pi-lsp`, a live Go definition (`main.go:7:18`), and `pi remove`. Evidence:
 `G4/registry-install.json` (shasum `5eff58fd3b74c7584015a1945cbb098e4ca83515`).

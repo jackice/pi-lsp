@@ -1,0 +1,39 @@
+
+ Use the lsp tool with action=definition, file=main.go, line=11, column=16.
+ Reply with the result.
+
+
+
+
+  lsp definition main.go:11:16
+
+ ╭─ lsp definition ──────────────────────────────────────────────────────── ✓ ╮
+ │ main.go:7:18                                                               │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+
+ main.go:7:18
+
+ Tool output: expanded
+
+
+ Use the lsp tool with action=definition, file=main.go, line=999, column=1.
+ Reply with the result.
+
+
+
+
+  lsp definition main.go:999:1
+
+ ╭─ lsp definition ──────────────────────────────────────────────────────── ✗ ╮
+ │ status: error                                                              │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+
+ line 999 is outside the file
+
+────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────
+/private/tmp/pi-lsp-project
+↑3.0k ↓83 $0.000 (sub) 0.3%/272k (auto)       (openai-codex) gpt-6-luna • medium
