@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+- Re-check the orphan map after awaiting a STOPPING generation, closing the same-key restart race
+  found by the fourth review.
+
 ## 0.1.5
 
 - Lint cleanup only (no behavior change).

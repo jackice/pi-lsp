@@ -77,6 +77,6 @@ U06/U07 heap and startup proxies are in `U/u06-u07.md`; U08 coexistence/visual c
 Rich UI PTY evidence is in `U/pty-rich-ui.md`: definition card, Ctrl+O, resize to 80×30, error card,
 history replay, and no-pi-ui text fallback in real tmux PTYs.
 
-Registry release: `@jackice/pi-lsp@0.1.5` is published on npm `latest` and verified with
+Registry release: `@jackice/pi-lsp@0.1.6` is published on npm `latest` and verified with
 `pi install npm:@jackice/pi-lsp`, a live Go definition (`main.go:7:18`), PTY rich UI, and `pi remove`. Evidence:
-`G4/registry-install.json` (shasum `fce7c4324e0f47eaf354a1161f977d49094c7cdd`).
+`G4/registry-install.json` (shasum `b61434697048594732bca86dd8e817ccdb56e809`).

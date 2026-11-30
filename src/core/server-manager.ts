@@ -195,6 +195,9 @@ export class ServerManager {
       if (!stopped) {
         return { ok: false, error: new ManagerError("E_BUSY", "previous server generation is still stopping") };
       }
+      if (this.blockOrphan(key)) {
+        return { ok: false, error: new ManagerError("E_BUSY", "previous server process group is not reaped") };
+      }
     }
     const failure = this.failures.get(key);
     const now = Date.now();
