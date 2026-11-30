@@ -1,0 +1,40 @@
+
+ Use the lsp tool with action=definition, file=main.go, line=11, column=16. Reply DONE.
+
+
+
+
+  lsp definition main.go:11:16
+
+
+  main.go:7:18
+
+
+
+ DONE
+
+ lsp enabled; go READY
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/pi-lsp-project
+↑1.4k ↓36 $0.000 (sub) 0.3%/272k (auto)                                               (openai-codex) gpt-6-luna • medium
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

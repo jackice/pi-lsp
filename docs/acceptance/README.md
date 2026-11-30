@@ -69,6 +69,8 @@ JDT LS data directories have exclusive allocation/release and 24h stale-reclaim 
 Real hashline events (update/no-op/error) are in `LT11/real-hashline.md`; success appends fresh
 diagnostics while preserving `details`, no-op/error append nothing.
 
+LT19 `/new` ×3 and `/reload` owner replacement are in `LT19/session-lifecycle.md`.
+
 U06/U07 heap and startup proxies are in `U/u06-u07.md`; U08 coexistence/visual cards are in
 `U/u08-coexistence.md` (exact peer and duplicate-pi-ui memory are NOT_RUN).
 
