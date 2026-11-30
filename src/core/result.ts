@@ -90,6 +90,7 @@ export class SnapshotPager {
     expected: Pick<CursorBinding, "ownerId" | "worktreeRoot">,
     limit: number,
     stillValid: () => boolean = () => true,
+    maxBytes = Number.POSITIVE_INFINITY,
   ): PageResult {
     const entry = this.entries.get(cursor);
     if (entry === undefined) return { status: "stale", items: [], truncated: false };
@@ -100,7 +101,15 @@ export class SnapshotPager {
       return { status: "stale", items: [], truncated: false };
     }
     if (!stillValid()) return { status: "stale", items: [], truncated: false };
-    const items = entry.items.slice(entry.offset, entry.offset + limit);
+    const window = entry.items.slice(entry.offset, entry.offset + limit);
+    const items: string[] = [];
+    let used = 0;
+    for (const item of window) {
+      const size = Buffer.byteLength(item, "utf8") + 1;
+      if (items.length > 0 && used + size > maxBytes) break;
+      items.push(item);
+      used += size;
+    }
     const nextOffset = entry.offset + items.length;
     const truncated = nextOffset < entry.items.length;
     if (truncated) {

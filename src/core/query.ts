@@ -211,7 +211,10 @@ export class QueryService {
   private async prepare(
     file: ResolvedFile,
     context: QueryContext,
-  ): Promise<{ ok: true; lease: Lease; stores: ServerStores; snapshot: FileSnapshot } | { ok: false; response: QueryResponse }> {
+  ): Promise<
+    | { ok: true; lease: Lease; stores: ServerStores; snapshot: FileSnapshot; releaseDocument: () => void }
+    | { ok: false; response: QueryResponse }
+  > {
     const acquired = await this.acquire(file, context);
     if (!acquired.ok) return acquired;
     const snapshot = await readSnapshot(file.path, file.uri);
@@ -219,12 +222,14 @@ export class QueryService {
       acquired.lease.release();
       return { ok: false, response: error("error", snapshot.code, snapshot.message) };
     }
+    const releaseDocument = acquired.stores.documents.acquire(file.uri);
     const sync = await acquired.stores.documents.syncSnapshot(snapshot.value);
     if (!sync.ok) {
+      releaseDocument();
       acquired.lease.release();
       return { ok: false, response: error(sync.code === "E_UNSUPPORTED" ? "unsupported" : "pending", sync.code, sync.message) };
     }
-    return { ok: true, lease: acquired.lease, stores: acquired.stores, snapshot: snapshot.value };
+    return { ok: true, lease: acquired.lease, stores: acquired.stores, snapshot: snapshot.value, releaseDocument };
   }
 
   private async locationQuery(input: QueryInput, context: QueryContext, limit: number): Promise<QueryResponse> {
@@ -237,7 +242,7 @@ export class QueryService {
     if (capability === undefined) return error("unsupported", "E_ACTION", `unsupported action: ${input.action}`);
     const prepared = await this.prepare(file, context);
     if (!prepared.ok) return prepared.response;
-    const { lease, snapshot } = prepared;
+    const { lease, snapshot, releaseDocument } = prepared;
     try {
       if (!hasCapability(lease.server.capabilities, capability)) {
         return error("unsupported", "E_CAPABILITY", `server does not support ${String(capability)}`);
@@ -262,6 +267,7 @@ export class QueryService {
     } catch (caught) {
       return fromProtocolError(caught);
     } finally {
+      releaseDocument();
       lease.release();
     }
   }
@@ -274,7 +280,7 @@ export class QueryService {
     }
     const prepared = await this.prepare(file, context);
     if (!prepared.ok) return prepared.response;
-    const { lease, snapshot } = prepared;
+    const { lease, snapshot, releaseDocument } = prepared;
     try {
       if (!hasCapability(lease.server.capabilities, "hoverProvider")) {
         return error("unsupported", "E_CAPABILITY", "server does not support hover");
@@ -301,6 +307,7 @@ export class QueryService {
     } catch (caught) {
       return fromProtocolError(caught);
     } finally {
+      releaseDocument();
       lease.release();
     }
   }
@@ -310,7 +317,7 @@ export class QueryService {
     if ("status" in file) return file;
     const prepared = await this.prepare(file, context);
     if (!prepared.ok) return prepared.response;
-    const { lease, snapshot } = prepared;
+    const { lease, snapshot, releaseDocument } = prepared;
     try {
       if (!hasCapability(lease.server.capabilities, "documentSymbolProvider")) {
         return error("unsupported", "E_CAPABILITY", "server does not support document symbols");
@@ -326,6 +333,7 @@ export class QueryService {
     } catch (caught) {
       return fromProtocolError(caught);
     } finally {
+      releaseDocument();
       lease.release();
     }
   }
@@ -337,7 +345,7 @@ export class QueryService {
     if ("status" in file) return file;
     const prepared = await this.prepare(file, context);
     if (!prepared.ok) return prepared.response;
-    const { lease, snapshot } = prepared;
+    const { lease, snapshot, releaseDocument } = prepared;
     try {
       if (!hasCapability(lease.server.capabilities, "workspaceSymbolProvider")) {
         return error("unsupported", "E_CAPABILITY", "server does not support workspace symbols");
@@ -353,6 +361,7 @@ export class QueryService {
     } catch (caught) {
       return fromProtocolError(caught);
     } finally {
+      releaseDocument();
       lease.release();
     }
   }
@@ -362,7 +371,7 @@ export class QueryService {
     if ("status" in file) return file;
     const prepared = await this.prepare(file, context);
     if (!prepared.ok) return prepared.response;
-    const { lease, stores, snapshot } = prepared;
+    const { lease, stores, snapshot, releaseDocument } = prepared;
     try {
       const current = stores.documents.current(file.uri);
       let record: DiagnosticRecord | undefined;
@@ -410,6 +419,7 @@ export class QueryService {
     } catch (caught) {
       return fromProtocolError(caught);
     } finally {
+      releaseDocument();
       lease.release();
     }
   }
@@ -460,13 +470,18 @@ export class QueryService {
       }
     }
     const valid = await this.verifyBinding(binding, context);
-    const page = this.pager.page(cursor, { ownerId: context.ownerId, worktreeRoot: context.worktreeRoot }, limit, () => valid);
+    const page = this.pager.page(
+      cursor,
+      { ownerId: context.ownerId, worktreeRoot: context.worktreeRoot },
+      limit,
+      () => valid,
+      SOFT_OUTPUT_BYTES - 64,
+    );
     if (page.status === "denied") return error("denied", "E_DENIED", "cursor belongs to another owner");
     if (page.status === "stale") return error("stale", "E_STALE", "cursor is stale");
-    const bounded = boundText(page.items.join("\n"), SOFT_OUTPUT_BYTES);
     return {
-      status: page.truncated || bounded.truncated ? "partial" : "ok",
-      content: bounded.text,
+      status: page.truncated ? "partial" : "ok",
+      content: page.items.length === 0 ? "(no results)" : page.items.join("\n"),
       ...(page.truncated ? { truncated: true } : {}),
       ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
       items: page.items.map(itemFromLine),
@@ -490,10 +505,17 @@ export class QueryService {
     inputHash: string,
     freshness?: QueryResponse["freshness"],
   ): QueryResponse {
-    const lines = items.map(formatItem);
-    const selected = lines.slice(0, limit);
-    const bounded = boundText(selected.join("\n"), SOFT_OUTPUT_BYTES);
-    const needsPage = items.length > limit || bounded.truncated;
+    const lines = items.map((item) => clipLine(formatItem(item), 2 * 1024));
+    const budget = SOFT_OUTPUT_BYTES - 64;
+    const selected: string[] = [];
+    let used = 0;
+    for (const line of lines.slice(0, limit)) {
+      const size = Buffer.byteLength(line, "utf8") + 1;
+      if (selected.length > 0 && used + size > budget) break;
+      selected.push(line);
+      used += size;
+    }
+    const needsPage = selected.length < lines.length;
     let nextCursor: string | undefined;
     if (needsPage) {
       const pagination = this.pager.create(
@@ -507,17 +529,18 @@ export class QueryService {
           serverKey: lease.key,
         },
         lines,
-        limit,
+        selected.length,
       );
       if (pagination !== "too_large") nextCursor = pagination.cursor;
     }
+    const shownItems = items.slice(0, selected.length);
     return {
       status: needsPage ? "partial" : "ok",
-      content: bounded.text.length === 0 ? "(no results)" : bounded.text,
+      content: selected.length === 0 ? "(no results)" : selected.join("\n"),
       ...(needsPage ? { truncated: true } : {}),
       ...(nextCursor === undefined ? {} : { nextCursor }),
       ...(freshness === undefined ? {} : { freshness }),
-      items: items.slice(0, limit),
+      items: shownItems,
     };
   }
 
@@ -860,6 +883,11 @@ function safePath(uri: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function clipLine(text: string, maxBytes: number): string {
+  const bounded = boundText(text, maxBytes);
+  return bounded.text.replace("\n[truncated]", "…");
 }
 
 function normalizeLimit(limit: number | undefined): number {

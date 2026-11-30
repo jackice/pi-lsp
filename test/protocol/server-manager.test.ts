@@ -1,8 +1,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ServerManager } from "../../src/core/server-manager.js";
 import { mergeConfig, parseUserConfig, type EffectiveConfig } from "../../src/config.js";
 
@@ -155,6 +156,28 @@ describe("ServerManager", () => {
     if (!second.ok) return;
     expect(second.lease.server.pid).not.toBe(firstPid);
     expect(alive(firstPid)).toBe(false);
+    second.lease.release();
+  });
+
+  it("reclaims a server that exits after READY and allows a new generation", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const first = await instance.acquire(request(root));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const pid = first.lease.server.pid;
+    first.lease.release();
+    await expect(first.lease.server.client.request("test/crash", {})).rejects.toBeDefined();
+    await vi.waitFor(() => {
+      expect(instance.status()).toEqual([]);
+      expect(alive(pid)).toBe(false);
+    });
+    // 真实等待首次失败退避（1s）结束；这里验证的是退避后的新 generation。
+    await delay(1_100);
+    const second = await instance.acquire(request(root));
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.lease.generation).toBe(2);
     second.lease.release();
   });
 

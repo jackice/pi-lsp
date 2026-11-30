@@ -193,6 +193,78 @@ describe("Pi bridge", () => {
     await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
   });
 
+  it("appends bounded diagnostics while preserving structured tool results", async () => {
+    const root = await workspace();
+    const agentDir = join(root, "agent");
+    await mkdir(agentDir, { recursive: true });
+    await writeFile(
+      join(agentDir, "lsp.json"),
+      JSON.stringify({
+        servers: {
+          typescript: {
+            command: [process.execPath, fakeServer],
+            env: {
+              FAKE_PUSH: JSON.stringify([
+                {
+                  range: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } },
+                  severity: 1,
+                  source: "fake",
+                  message: "bad value",
+                },
+              ]),
+            },
+          },
+        },
+      }),
+    );
+    const host = mockHost();
+    createLspExtension({ agentDir })(host.pi);
+    const ctx = context(root);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, ctx);
+    const toggle = host.commands.get("lsp");
+    if (toggle === undefined) throw new Error("missing command");
+    await toggle("on", ctx);
+    const tool = host.tools.get("lsp");
+    if (tool === undefined) throw new Error("missing tool");
+    await tool.execute("id", { action: "status" }, undefined, undefined, context(root) as unknown as ExtensionToolContext);
+    await tool.execute(
+      "id-query",
+      { action: "document_symbols", file: "src/main.ts" },
+      undefined,
+      undefined,
+      context(root) as unknown as ExtensionToolContext,
+    );
+    const handler = host.handlers.get("tool_result")?.[0];
+    if (handler === undefined) throw new Error("missing tool_result handler");
+    const result = await handler(
+      {
+        type: "tool_result",
+        toolName: "hashline",
+        toolCallId: "call-1",
+        input: {},
+        content: [{ type: "text", text: "edit applied" }],
+        structuredContent: { keep: true },
+        isError: false,
+        details: {
+          version: 1,
+          status: "success",
+          files: [{ path: "src/main.ts", operation: "update", status: "success" }],
+        },
+      },
+      ctx,
+    );
+    expect(result).toMatchObject({
+      structuredContent: { keep: true },
+      content: [
+        { type: "text", text: "edit applied" },
+        { type: "text", text: expect.stringContaining("LSP diagnostics") },
+      ],
+    });
+    const text = (result as { content: Array<{ text?: string }> }).content[1]?.text ?? "";
+    expect(text).toContain("current 1 error");
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
   it("denies execution from a different worktree", async () => {
     const root = await workspace();
     const other = await workspace();

@@ -40,6 +40,17 @@ describe("SnapshotPager", () => {
     expect(pager.page(pagination.cursor!, binding, 1)).toMatchObject({ status: "stale" });
   });
 
+  it("advances by whole byte-budgeted items without skipping", () => {
+    const pager = new SnapshotPager();
+    const pagination = pager.create(binding, ["a".repeat(10), "b", "c"], 0);
+    if (pagination === "too_large") throw new Error("unexpected");
+    const first = pager.page(pagination.cursor!, binding, 10, () => true, 14);
+    expect(first.items).toEqual(["a".repeat(10), "b"]);
+    const second = pager.page(first.nextCursor!, binding, 10, () => true, 14);
+    expect(second.items).toEqual(["c"]);
+    expect(second.truncated).toBe(false);
+  });
+
   it("checks external target validity", () => {
     const pager = new SnapshotPager();
     const pagination = pager.create(binding, ["a", "b"], 1);

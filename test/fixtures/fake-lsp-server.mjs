@@ -87,6 +87,36 @@ function handle(message) {
   if (message.method === "exit") {
     process.exit(0);
   }
+  if (message.method === "textDocument/didOpen") {
+    if (process.env.FAKE_PUSH !== undefined) {
+      const document = message.params.textDocument;
+      write({
+        jsonrpc: "2.0",
+        method: "textDocument/publishDiagnostics",
+        params: {
+          uri: document.uri,
+          version: document.version,
+          diagnostics: JSON.parse(process.env.FAKE_PUSH),
+        },
+      });
+    }
+    return;
+  }
+  if (message.method === "textDocument/didChange") {
+    if (process.env.FAKE_PUSH !== undefined) {
+      const document = message.params.textDocument;
+      write({
+        jsonrpc: "2.0",
+        method: "textDocument/publishDiagnostics",
+        params: {
+          uri: document.uri,
+          version: document.version,
+          diagnostics: JSON.parse(process.env.FAKE_PUSH),
+        },
+      });
+    }
+    return;
+  }
   if (message.method === "textDocument/publishDiagnostics") return;
   if (message.id !== undefined) {
     const envResult = (key) => (process.env[key] === undefined ? undefined : JSON.parse(process.env[key]));
@@ -126,6 +156,9 @@ function handle(message) {
         result: { kind: "full", items: envResult("FAKE_DIAGNOSTICS") ?? [], resultId },
       });
       return;
+    }
+    if (message.method === "test/crash") {
+      process.exit(7);
     }
     if (message.method === "test/echo") {
       write({ jsonrpc: "2.0", id: message.id, result: message.params });

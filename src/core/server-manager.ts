@@ -569,11 +569,34 @@ export class ServerManager {
 
   private handleUnexpectedClose(instance: Instance): void {
     if (instance.state !== "READY") return;
-    instance.state = "FAILED";
-    this.instances.delete(instance.key);
-    this.reserved = Math.max(0, this.reserved - 1);
+    instance.state = "STOPPING";
     this.recordFailure(instance.key);
-    void instance.dataDir?.release().catch(() => undefined);
+    void this.cleanupCrashed(instance);
+  }
+
+  private async cleanupCrashed(instance: Instance): Promise<void> {
+    const terminated = await terminateProcessGroup(instance.process).catch(() => ({ clean: false, forced: true }));
+    instance.client.dispose();
+    instance.state = "STOPPED";
+    this.instances.delete(instance.key);
+    if (terminated.clean) {
+      await instance.dataDir?.release().catch(() => undefined);
+      this.reserved = Math.max(0, this.reserved - 1);
+      return;
+    }
+    instance.cleanupFailed = true;
+    this.orphans.push({
+      key: instance.key,
+      language: instance.language,
+      root: instance.root,
+      generation: instance.generation,
+      state: "STOPPED",
+      pid: instance.pid,
+      leaseCount: 0,
+      startedAt: instance.startedAt,
+      lastUsedAt: instance.lastUsedAt,
+      cleanupFailed: true,
+    });
   }
 
   private recordFailure(key: string): void {
