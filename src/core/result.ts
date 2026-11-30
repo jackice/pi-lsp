@@ -14,6 +14,7 @@ export interface CursorBinding {
   inputHash: string | undefined;
   inputPath?: string;
   serverKey?: string;
+  targetHashes?: Record<string, string>;
 }
 
 export interface SnapshotEntry {

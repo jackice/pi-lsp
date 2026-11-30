@@ -117,6 +117,26 @@ describe("QueryService", () => {
     expect(second.nextCursor).toBeUndefined();
   });
 
+  it("invalidates cursors when a target file changes", async () => {
+    const harness = await setup("const value = 1;\n");
+    await writeFile(join(harness.root, "src", "other.ts"), "export const other = 1;\n");
+    configure(harness, {
+      FAKE_REFERENCES: JSON.stringify([
+        { uri: toFileUri(join(harness.root, "src", "other.ts")), range: { start: { line: 0, character: 13 }, end: { line: 0, character: 18 } } },
+        { uri: toFileUri(join(harness.root, "src", "other.ts")), range: { start: { line: 0, character: 21 }, end: { line: 0, character: 26 } } },
+      ]),
+    });
+    const first = await harness.query.execute(
+      { action: "references", file: "src/main.ts", line: 1, column: 7, limit: 1 },
+      harness.context,
+    );
+    const cursor = first.nextCursor;
+    if (cursor === undefined) throw new Error("expected a cursor");
+    await writeFile(join(harness.root, "src", "other.ts"), "export const changed = 2;\n");
+    const page = await harness.query.execute({ action: "page", cursor, limit: 1 }, harness.context);
+    expect(page.status).toBe("stale");
+  });
+
   it("invalidates cursors after a server reload", async () => {
     const harness = await setup("const value = 1;\n");
     configure(harness, {

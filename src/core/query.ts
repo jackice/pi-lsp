@@ -333,7 +333,8 @@ export class QueryService {
       );
       if (!lease.server.isAlive()) return error("stale", "E_STALE", "language server generation changed");
       const items = documentSymbolItems(result, file, snapshot, context);
-      return this.paginate(items, file, context, lease, limit, "document_symbols", snapshot.hash);
+      const targetHashes = await this.collectTargetHashes(items, context);
+      return this.paginate(items, file, context, lease, limit, "document_symbols", snapshot.hash, targetHashes);
     } catch (caught) {
       return fromProtocolError(caught);
     } finally {
@@ -361,7 +362,8 @@ export class QueryService {
       );
       if (!lease.server.isAlive()) return error("stale", "E_STALE", "language server generation changed");
       const items = workspaceSymbolItems(result, snapshot, context);
-      return this.paginate(items, file, context, lease, limit, "workspace_symbols", snapshot.hash);
+      const targetHashes = await this.collectTargetHashes(items, context);
+      return this.paginate(items, file, context, lease, limit, "workspace_symbols", snapshot.hash, targetHashes);
     } catch (caught) {
       return fromProtocolError(caught);
     } finally {
@@ -413,7 +415,8 @@ export class QueryService {
         ...formatDiagnostic(diagnostic, file, snapshot, context),
         freshness: record.freshness,
       }));
-      const paginated = this.paginate(items, file, context, lease, limit, "diagnostics", snapshot.hash, record.freshness);
+      const targetHashes = await this.collectTargetHashes(items, context);
+      const paginated = this.paginate(items, file, context, lease, limit, "diagnostics", snapshot.hash, targetHashes, record.freshness);
       if (record.truncated) paginated.warnings = [...(paginated.warnings ?? []), `diagnostics truncated (${record.dropped} dropped)`];
       if (record.freshness !== "fresh") {
         paginated.status = record.freshness === "pending" ? "pending" : "partial";
@@ -493,10 +496,41 @@ export class QueryService {
   }
 
   private async verifyBinding(binding: CursorBinding, context: QueryContext): Promise<boolean> {
-    if (binding.inputPath === undefined || binding.inputHash === undefined) return true;
-    const read = await readSnapshot(binding.inputPath, toFileUri(binding.inputPath));
-    if (!read.ok) return false;
-    return read.value.hash === binding.inputHash && isInside(binding.inputPath, context.worktreeRoot);
+    if (binding.inputPath !== undefined && binding.inputHash !== undefined) {
+      const read = await readSnapshot(binding.inputPath, toFileUri(binding.inputPath));
+      if (!read.ok || read.value.hash !== binding.inputHash || !isInside(binding.inputPath, context.worktreeRoot)) {
+        return false;
+      }
+    }
+    for (const [path, hash] of Object.entries(binding.targetHashes ?? {})) {
+      const read = await readSnapshot(path, toFileUri(path));
+      if (!read.ok || read.value.hash !== hash) return false;
+    }
+    return true;
+  }
+
+  private async collectTargetHashes(
+    items: readonly QueryItem[],
+    context: QueryContext,
+  ): Promise<Record<string, string>> {
+    const hashes: Record<string, string> = {};
+    let bytes = 0;
+    let checked = 0;
+    for (const item of items) {
+      if (item.path.length === 0 || item.external === true) continue;
+      if (checked >= 100 || bytes >= 8 * 1024 * 1024) break;
+      const joined = canonicalJoin(context.worktreeRoot, item.path);
+      if (joined === undefined) continue;
+      const canonical = await canonicalize(joined);
+      if (canonical === undefined || !isInside(canonical, context.worktreeRoot)) continue;
+      if (hashes[canonical] !== undefined) continue;
+      checked += 1;
+      const read = await readSnapshot(canonical, toFileUri(canonical));
+      if (!read.ok) continue;
+      hashes[canonical] = read.value.hash;
+      bytes += read.value.size;
+    }
+    return hashes;
   }
 
   private paginate(
@@ -507,6 +541,7 @@ export class QueryService {
     limit: number,
     action: QueryAction,
     inputHash: string,
+    targetHashes: Record<string, string>,
     freshness?: QueryResponse["freshness"],
   ): QueryResponse {
     const lines = items.map((item) => clipLine(formatItem(item), 2 * 1024));
@@ -531,6 +566,7 @@ export class QueryService {
           inputHash,
           inputPath: file.path,
           serverKey: lease.key,
+          targetHashes,
         },
         lines,
         selected.length,
@@ -601,8 +637,9 @@ export class QueryService {
       const text = `${external ? "[external] " : ""}${path}:${line}:${column}${encoding === undefined ? "" : " [utf-16]"}`;
       items.push({ path, line, column, text, ...(external ? { external: true } : {}), ...(encoding === undefined ? {} : { encoding }) });
     }
+    const targetHashes = await this.collectTargetHashes(items, context);
     void lease;
-    return this.paginate(items, file, context, lease, limit, action, snapshot.hash);
+    return this.paginate(items, file, context, lease, limit, action, snapshot.hash, targetHashes);
   }
 }
 
