@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import type { Logger } from "vscode-jsonrpc";
 import { NullLogger } from "vscode-jsonrpc/node";
 import { adapterFor } from "../adapters/registry.js";
+import { clearResolutionCache } from "../adapters/resolve.js";
 import { isRecord } from "./guards.js";
 import { resolveServer } from "../adapters/resolve.js";
 import type { EffectiveConfig, JsonValue, LanguageId } from "../config.js";
@@ -207,6 +208,7 @@ export class ServerManager {
   }
 
   async reload(request: AcquireRequest, signal?: AbortSignal): Promise<AcquireResult> {
+    clearResolutionCache();
     const key = this.serverKey(request);
     const existing = this.instances.get(key);
     if (existing !== undefined) await this.stopInstance(existing, "reload");
@@ -395,7 +397,7 @@ export class ServerManager {
       });
       processHandle.child.once("exit", (code, signal) => {
         if (code !== 0 && stderrTail.length > 0) {
-          this.logger.warn(`[${request.language}] exited code=${code ?? "null"} signal=${signal ?? "null"} ${stderrTail.slice(-1000)}`);
+          this.logger.warn(`[${request.language}] exited code=${code ?? "null"} signal=${signal ?? "null"} stderrBytes=${stderrTail.length}`);
         }
       });
       if (request.language === "java" && dataDir !== undefined) {

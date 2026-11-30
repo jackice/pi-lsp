@@ -22,6 +22,16 @@ export interface SnapshotError {
 export type SnapshotResult = { ok: true; value: FileSnapshot } | SnapshotError;
 
 export async function readSnapshot(path: string, uri: string): Promise<SnapshotResult> {
+  let lastError: SnapshotResult | undefined;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const result = await readSnapshotOnce(path, uri);
+    if (result.ok || result.code !== "E_FILE") return result;
+    lastError = result;
+  }
+  return lastError ?? { ok: false, code: "E_FILE", message: `file not found: ${path}` };
+}
+
+async function readSnapshotOnce(path: string, uri: string): Promise<SnapshotResult> {
   const before = await stat(path).catch(() => undefined);
   if (before === undefined) return { ok: false, code: "E_FILE", message: `file not found: ${path}` };
   if (!before.isFile()) return { ok: false, code: "E_FILE", message: `not a regular file: ${path}` };

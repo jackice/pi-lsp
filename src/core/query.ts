@@ -223,6 +223,10 @@ export class QueryService {
       return { ok: false, response: error("error", snapshot.code, snapshot.message) };
     }
     const releaseDocument = acquired.stores.documents.acquire(file.uri);
+    const previous = acquired.stores.documents.current(file.uri);
+    if (previous !== undefined && previous.hash !== snapshot.value.hash) {
+      acquired.stores.diagnostics.markPending(file.uri);
+    }
     const sync = await acquired.stores.documents.syncSnapshot(snapshot.value);
     if (!sync.ok) {
       releaseDocument();
@@ -704,7 +708,7 @@ function documentSymbolItems(
           column: location.column,
           text: `${"  ".repeat(Math.min(depth, 8))}${symbol.name} [${kind}] ${location.path}:${location.line}:${location.column}${location.encoding === undefined ? "" : " [utf-16]"}`,
           ...(location.encoding === undefined ? {} : { encoding: location.encoding }),
-          name: symbol.name,
+          name: sanitize(symbol.name),
           kind,
           depth: Math.min(depth, 8),
         });
@@ -736,7 +740,7 @@ function workspaceSymbolItems(
         column: target.column,
         text: `${symbol.name} [${kind}] ${target.path}:${target.line}:${target.column}${target.encoding === undefined ? "" : " [utf-16]"}`,
         ...(target.encoding === undefined ? {} : { encoding: target.encoding }),
-        name: symbol.name,
+        name: sanitize(symbol.name),
         kind,
       });
     } else {
@@ -798,7 +802,7 @@ function formatDiagnostic(
     path,
     line,
     column,
-    text: `${path}:${line}:${column} ${severity} ${source}${diagnostic.message}${code}${encoding === undefined ? "" : " [utf-16]"}`,
+    text: `${path}:${line}:${column} ${severity} ${source}${sanitize(diagnostic.message)}${code}${encoding === undefined ? "" : " [utf-16]"}`,
     ...(encoding === undefined ? {} : { encoding }),
     severity: severity === "error" || severity === "warning" || severity === "info" || severity === "hint" ? severity : "diagnostic",
     ...(diagnostic.code === undefined ? {} : { code: String(diagnostic.code) }),

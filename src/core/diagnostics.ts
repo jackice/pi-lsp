@@ -196,6 +196,10 @@ export class DiagnosticStore {
     }
     const parsed = params.diagnostics.filter(isDiagnostic);
     const freshness: Freshness = typeof version === "number" && version === tracked.version ? "fresh" : "unverified";
+    const existing = this.records.get(params.uri);
+    if (freshness === "unverified" && existing?.freshness === "fresh") {
+      return { accepted: false, reason: "unverified result does not overwrite fresh" };
+    }
     this.store(params.uri, parsed, freshness, "push", undefined, tracked.version, tracked.hash);
     return { accepted: true, freshness };
   }

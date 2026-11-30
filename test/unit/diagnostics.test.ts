@@ -51,10 +51,14 @@ describe("DiagnosticStore push", () => {
     });
     expect(diagnostics.get("file:///a.ts")?.freshness).toBe("fresh");
     expect(diagnostics.acceptPush({ uri: "file:///a.ts", diagnostics: [] })).toEqual({
-      accepted: true,
-      freshness: "unverified",
+      accepted: false,
+      reason: "unverified result does not overwrite fresh",
     });
-    expect(diagnostics.get("file:///a.ts")?.freshness).toBe("unverified");
+    expect(diagnostics.get("file:///a.ts")?.freshness).toBe("fresh");
+    expect(diagnostics.acceptPush({ uri: "file:///b.ts", diagnostics: [] })).toEqual({
+      accepted: false,
+      reason: "uri is not tracked",
+    });
   });
 
   it("discards stale, future and untracked pushes", () => {
