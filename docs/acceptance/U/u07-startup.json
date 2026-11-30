@@ -1,0 +1,36 @@
+{
+  "capturedAt": "2026-11-30T12:14:09.597Z",
+  "platform": "darwin/arm64",
+  "node": "v25.9.0",
+  "note": "Extension cold-load + one UI view render proxy, not full Pi TUI startup.",
+  "off": {
+    "runs": 20,
+    "failures": 0,
+    "medianMs": 209.09,
+    "p95Ms": 226.18,
+    "maxMs": 226.18,
+    "medianMaxRSSMiB": 136.97
+  },
+  "on": {
+    "runs": 20,
+    "failures": 0,
+    "medianMs": 211.53,
+    "p95Ms": 227.41,
+    "maxMs": 227.41,
+    "medianMaxRSSMiB": 137.17
+  },
+  "incremental": {
+    "p95Ms": 1.23,
+    "rssMiB": 0.2
+  },
+  "warmRender": {
+    "runs": 1000,
+    "p95Ms": 0.004,
+    "maxMs": 0.776
+  },
+  "targets": {
+    "startupP95Ms": 50,
+    "rssMiB": 10,
+    "warmP95Ms": 2
+  }
+}

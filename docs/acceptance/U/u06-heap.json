@@ -1,0 +1,30 @@
+{
+  "capturedAt": "2026-11-30T12:13:06.276Z",
+  "platform": "darwin/arm64",
+  "node": "v25.9.0",
+  "baseHeapMiB": 3.91,
+  "roundsMiB": [
+    4.1,
+    4.12,
+    4.13,
+    4.13,
+    4.13,
+    4.15,
+    4.15,
+    4.16,
+    4.17,
+    4.17
+  ],
+  "maxDeltaFromFirstStableMiB": 0.05,
+  "updates": {
+    "deltaMiB": 0.02
+  },
+  "repeatedRenders": {
+    "deltaMiB": 0
+  },
+  "hostile": {
+    "lines": 3,
+    "deltaMiB": 0.31
+  },
+  "criterion": "last rounds must not grow monotonically; max delta from first stable round <= 5 MiB"
+}
