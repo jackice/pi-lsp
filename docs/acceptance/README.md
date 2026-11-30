@@ -19,7 +19,7 @@ Status: PARTIAL. SIGKILL cleanup, TUI PTY replay, and real hashline events are n
 ## G1 — mock/unit/protocol
 
 `npm run typecheck && npm run lint && npm run test:unit && npm run test:protocol` passed locally with
-144 tests. See repository CI and the commands in the release report.
+155 tests. See repository CI and the commands in the release report.
 
 ## G2 — real servers
 
@@ -71,6 +71,8 @@ diagnostics while preserving `details`, no-op/error append nothing.
 
 LT19 `/new` ×3, `/reload`, resume and fork are in `LT19/session-lifecycle.md`.
 
+LT06/LT07/LT12/LT18 variant coverage is listed in `LT-matrix.md`.
+
 RPC direct tool/new-owner evidence is in `RPC/rpc.md`; RPC mid-tool abort is a documented host
 limitation in `RPC/abort.md`. Live JDT LS data-dir allocation/removal is in
 `G2/java-data-dir.json`; headless pi-ui load count is in `U/u07-headless.json`.
@@ -81,6 +83,6 @@ U06/U07 heap and startup proxies are in `U/u06-u07.md`; U08 coexistence/visual c
 Rich UI PTY evidence is in `U/pty-rich-ui.md`: definition card, Ctrl+O, resize to 80×30, error card,
 history replay, and no-pi-ui text fallback in real tmux PTYs.
 
-Registry release: `@jackice/pi-lsp@0.1.7` is published on npm `latest` and verified with
+Registry release: `@jackice/pi-lsp@0.1.8` is published on npm `latest` and verified with
 `pi install npm:@jackice/pi-lsp`, a live Go definition (`main.go:7:18`), PTY rich UI, and `pi remove`. Evidence:
-`G4/registry-install.json` (shasum `ac5dab5d9977dddd44262307b2018365e34cf3ef`).
+`G4/registry-install.json` (shasum `a6a54dc9418662d23b2b75dcc92b69aa2587f8dc`).

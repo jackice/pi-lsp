@@ -520,8 +520,15 @@ export class QueryService {
 
   private async page(cursor: string | undefined, limit: number, context: QueryContext): Promise<QueryResponse> {
     if (cursor === undefined || cursor.length === 0) return error("error", "E_CURSOR", "cursor is required");
+    if (!context.trusted) return error("denied", "E_DENIED", "workspace is not trusted");
+    if (context.config.projectDisabled) {
+      return error("denied", "E_DENIED", "LSP is disabled by project configuration");
+    }
     const binding = this.pager.peek(cursor);
     if (binding === undefined) return error("stale", "E_STALE", "cursor is unknown or expired");
+    if (binding.language !== undefined && context.config.disabledLanguages.has(binding.language as LanguageId)) {
+      return error("denied", "E_DENIED", `${binding.language} is disabled by configuration`);
+    }
     if (binding.serverKey !== undefined) {
       const current = this.manager.status().find((server) => server.key === binding.serverKey);
       if (current === undefined || current.generation !== binding.generation) {
@@ -630,6 +637,7 @@ export class QueryService {
           inputHash,
           inputPath: file.path,
           serverKey: lease.key,
+          language: file.language,
           targetHashes,
         },
         lines,

@@ -18,6 +18,7 @@ export interface CursorBinding {
   warnings?: readonly string[];
   freshness?: string;
   status?: string;
+  language?: string;
 }
 
 export interface SnapshotEntry {

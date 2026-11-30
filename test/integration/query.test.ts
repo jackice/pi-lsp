@@ -137,6 +137,54 @@ describe("QueryService", () => {
     expect(servers[0]?.generation).toBe(1);
   });
 
+  it("bounds and paginates 10k references", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, { FAKE_REFERENCE_COUNT: "10000" });
+    const first = await harness.query.execute(
+      { action: "references", file: "src/main.ts", line: 1, column: 7, limit: 5 },
+      harness.context,
+    );
+    expect(first.status).toBe("partial");
+    expect(first.items).toHaveLength(5);
+    expect(first.truncated).toBe(true);
+    expect(Buffer.byteLength(first.content, "utf8")).toBeLessThanOrEqual(6 * 1024);
+    expect(first.nextCursor).toBeDefined();
+    const cursor = first.nextCursor;
+    if (cursor === undefined) throw new Error("expected cursor");
+    const other = await harness.query.execute(
+      { action: "page", cursor, limit: 5 },
+      { ...harness.context, ownerId: "other-owner" },
+    );
+    expect(other.status).toBe("denied");
+    const page = await harness.query.execute({ action: "page", cursor, limit: 5 }, harness.context);
+    expect(page.status).toBe("partial");
+    expect(page.items).toHaveLength(5);
+  });
+
+  it("re-checks page authorization and language disable", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, { FAKE_REFERENCE_COUNT: "20" });
+    const first = await harness.query.execute(
+      { action: "references", file: "src/main.ts", line: 1, column: 7, limit: 5 },
+      harness.context,
+    );
+    const cursor = first.nextCursor;
+    if (cursor === undefined) throw new Error("expected cursor");
+    const untrusted = await harness.query.execute(
+      { action: "page", cursor, limit: 5 },
+      { ...harness.context, trusted: false },
+    );
+    expect(untrusted.status).toBe("denied");
+    const disabled = await harness.query.execute(
+      { action: "page", cursor, limit: 5 },
+      {
+        ...harness.context,
+        config: { ...harness.context.config, disabledLanguages: new Set(["typescript"] as const) },
+      },
+    );
+    expect(disabled.status).toBe("denied");
+  });
+
   it("invalidates cursors when a target file changes", async () => {
     const harness = await setup("const value = 1;\n");
     await writeFile(join(harness.root, "src", "other.ts"), "export const other = 1;\n");

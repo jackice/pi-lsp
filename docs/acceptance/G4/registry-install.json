@@ -1,17 +1,17 @@
 {
-  "capturedAt": "2026-11-30T13:37:20Z",
+  "capturedAt": "2026-11-30T13:48:31Z",
   "platform": "Darwin arm64",
   "pi": "1.7.0",
   "npm": {
     "name": "@jackice/pi-lsp",
-    "version": "0.1.7",
+    "version": "0.1.8",
     "tag": "latest",
-    "shasum": "ac5dab5d9977dddd44262307b2018365e34cf3ef",
-    "integrity": "sha512-xUl1Q8FrWaxPyzTq2Er0VpFi1NRDAcEgCRvmZzyxDQ0o72Y675ofsuwfuWAsz9+Nqz5ICUsB8l3s0Naq/u2Daw==",
-    "tarball": "https://registry.npmjs.org/@jackice/pi-lsp/-/pi-lsp-0.1.7.tgz"
+    "shasum": "a6a54dc9418662d23b2b75dcc92b69aa2587f8dc",
+    "integrity": "sha512-ErukVBVtipSCNXBTb15r554GFI5v5DNvsrZ3tu7/jp2lENAA1dVzuxZCEnROPzX8C21d+eYmO7S68H0tliz/JA==",
+    "tarball": "https://registry.npmjs.org/@jackice/pi-lsp/-/pi-lsp-0.1.8.tgz"
   },
   "install": {
-    "command": "pi install npm:@jackice/pi-lsp@0.1.7",
+    "command": "pi install npm:@jackice/pi-lsp@0.1.8",
     "optionalUi": "npm install --prefix <agent>/npm --no-save @jackice/pi-ui@0.9.1"
   },
   "live": {

@@ -215,6 +215,32 @@ describe("ServerManager", () => {
     expect(Date.now() - started).toBeLessThan(5_000);
   });
 
+  it("returns E_BUSY when all active servers hold leases", async () => {
+    const root = await tempDir();
+    const other = await tempDir();
+    const instance = manager(root, { maxActive: 1 });
+    const first = await instance.acquire(request(root));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const second = await instance.acquire(request(other));
+    expect(second).toMatchObject({ ok: false, error: { code: "E_BUSY" } });
+    first.lease.release();
+  });
+
+  it("cancels a queued start while another start is in flight", async () => {
+    const root = await tempDir();
+    const other = await tempDir();
+    const instance = manager(root, { maxActive: 1 });
+    const firstPending = instance.acquire(request(root, { FAKE_INIT_DELAY_MS: "800" }));
+    const controller = new AbortController();
+    const secondPending = instance.acquire(request(other), controller.signal);
+    controller.abort();
+    await expect(secondPending).resolves.toMatchObject({ ok: false, error: { code: "E_CANCELLED" } });
+    const first = await firstPending;
+    expect(first.ok).toBe(true);
+    if (first.ok) first.lease.release();
+  });
+
   it("cancels an in-flight start when the waiter aborts", async () => {
     const root = await tempDir();
     const instance = manager(root);

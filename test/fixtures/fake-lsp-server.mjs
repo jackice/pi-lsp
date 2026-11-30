@@ -143,6 +143,16 @@ function handle(message) {
       return;
     }
     if (message.method === "textDocument/references") {
+      const count = Number(process.env.FAKE_REFERENCE_COUNT ?? 0);
+      if (count > 0) {
+        const uri = message.params.textDocument.uri;
+        const result = Array.from({ length: count }, (_, index) => ({
+          uri,
+          range: { start: { line: 0, character: index }, end: { line: 0, character: index + 1 } },
+        }));
+        write({ jsonrpc: "2.0", id: message.id, result });
+        return;
+      }
       write({ jsonrpc: "2.0", id: message.id, result: envResult("FAKE_REFERENCES") ?? [] });
       return;
     }

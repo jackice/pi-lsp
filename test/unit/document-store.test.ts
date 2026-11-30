@@ -139,6 +139,43 @@ describe("DocumentStore", () => {
     expect(await store.syncSnapshot(snapshot("file:///a.ts", "a"))).toMatchObject({ ok: false, code: "E_UNSUPPORTED" });
   });
 
+  it("tracks numeric None without notifying", async () => {
+    const { client, calls } = recorder();
+    const store = new DocumentStore({ client, generation: 1, capabilities: { textDocumentSync: 0 } });
+    const result = await store.syncSnapshot(snapshot("file:///a.ts", "a"));
+    expect(result).toMatchObject({ ok: true, didOpen: false });
+    expect(calls).toEqual([]);
+  });
+
+  it("sends object incremental changes with a full-range replacement", async () => {
+    const { client, calls } = recorder();
+    const store = new DocumentStore({
+      client,
+      generation: 1,
+      capabilities: { textDocumentSync: { openClose: true, change: 2 } },
+    });
+    const uri = "file:///a.ts";
+    await store.syncSnapshot(snapshot(uri, "one\ntwo\n"));
+    await store.syncSnapshot(snapshot(uri, "three\n"));
+    expect(calls[1]).toMatchObject({
+      method: "textDocument/didChange",
+      params: { contentChanges: [{ range: { start: { line: 0, character: 0 }, end: { line: 2, character: 0 } } }] },
+    });
+  });
+
+  it("returns E_BUSY when the version high-water ledger is full", async () => {
+    const { client } = recorder();
+    const store = new DocumentStore({
+      client,
+      generation: 1,
+      capabilities: { textDocumentSync: 1 },
+      highWaterLimit: 1,
+    });
+    await store.syncSnapshot(snapshot("file:///a.ts", "a"));
+    await store.close("file:///a.ts");
+    expect(await store.syncSnapshot(snapshot("file:///b.ts", "b"))).toMatchObject({ ok: false, code: "E_BUSY" });
+  });
+
   it("keeps versions monotonic across close and reopen", async () => {
     const { client, calls } = recorder();
     const store = new DocumentStore({ client, generation: 1, capabilities: { textDocumentSync: 1 } });

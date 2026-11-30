@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.8
+
+- Re-check page authorization and disabled languages when serving a cursor.
+- Complete LT06/LT07/LT12/LT18 variant tests: sync matrix, push/pull freshness, 10k references and
+  cross-owner/disabled pages, resource saturation and queued-start cancellation.
+
 ## 0.1.7
 
 - Link `ctx.signal` into tool cancellation and handle an already-aborted signal, so RPC/session
