@@ -31,7 +31,26 @@ Same run, first malformed patch attempt (`hashline-error.jsonl`):
 - `isError: false`, `details.files[0].operation = "noop"`.
 - No `LSP diagnostics` text is appended, and the original “无变化” result is preserved.
 
-## Not covered live
+## Move
 
-`truncated`, `move`, `delete`, and missing-metadata hashline results are covered by unit tests in
-`test/unit/mutation.test.ts`; this run covers real success, no-op, and error events end to end.
+`hashline-move.jsonl`: `details.files[0] = {path: "moved.go", sourcePath: "main.go",
+operation: "move", status: "success"}`. The moved target receives fresh diagnostics; `main.go`
+and `moved.go` are both considered by the observer.
+
+## Delete
+
+`hashline-delete.jsonl`: `details.files[0] = {path: "victim.go", operation: "delete",
+status: "success"}`. The file is gone; no diagnostics are appended and the original result is
+preserved.
+
+## Truncated
+
+`hashline-truncated.jsonl` was produced by a real `read` + real `hashline` call through
+`ctx.executeTool` with a 700-line replacement patch:
+
+- `details.version = 1`, `status = "success"`, `details.truncated = true`,
+  `files[0].truncated = true`.
+- No `LSP diagnostics` text is appended.
+- The original truncated diff body is preserved.
+
+Missing-metadata hashline results remain unit-covered only.

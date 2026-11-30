@@ -1,0 +1,57 @@
+{
+  "capturedAt": "2026-11-30T12:48:53.537Z",
+  "steps": [
+    {
+      "name": "initial",
+      "disposition": "started",
+      "toolCalls": [
+        "lsp"
+      ],
+      "settled": true,
+      "assistantText": "\nDONE"
+    },
+    {
+      "name": "newSession-1",
+      "cancelled": false
+    },
+    {
+      "name": "enable-1",
+      "disposition": "handled",
+      "toolCalls": [],
+      "settled": false,
+      "assistantText": ""
+    },
+    {
+      "name": "after-new-1",
+      "disposition": "started",
+      "toolCalls": [
+        "lsp"
+      ],
+      "settled": true,
+      "assistantText": "\nDONE"
+    },
+    {
+      "name": "newSession-2",
+      "cancelled": false
+    },
+    {
+      "name": "enable-2",
+      "disposition": "handled",
+      "toolCalls": [],
+      "settled": false,
+      "assistantText": ""
+    },
+    {
+      "name": "after-new-2",
+      "disposition": "started",
+      "toolCalls": [
+        "lsp"
+      ],
+      "settled": true,
+      "assistantText": "\nDONE"
+    }
+  ],
+  "exit": {
+    "stderr": ""
+  }
+}
