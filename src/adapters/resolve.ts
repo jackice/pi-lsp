@@ -138,7 +138,8 @@ async function tryCandidate(
 
   const insideWorktree = isInside(canonical, worktreeRoot);
   if (insideWorktree) {
-    const projectAuthorized = request.config.server[request.language]?.command !== undefined;
+    const projectAuthorized =
+      request.config.user.projects?.[worktreeRoot]?.servers?.[request.language]?.command !== undefined;
     if (!projectAuthorized) return "denied";
     if (!request.trusted) return "trust";
   }

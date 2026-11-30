@@ -52,6 +52,7 @@ export interface DetailsV1 {
   action: QueryAction;
   status: Status;
   elapsedMs?: number;
+  ui?: "auto" | "text";
   snapshot: DetailsSnapshot;
   truncation?: { truncated: boolean; shown?: number; total?: number; unknownTotal?: boolean };
 }
@@ -68,6 +69,7 @@ export function buildDetails(
   response: QueryResponse,
   action: QueryAction,
   elapsedMs: number | undefined,
+  ui?: "auto" | "text",
 ): DetailsV1 {
   const items = (response.items ?? []).slice(0, DETAILS_MAX_RECORDS);
   let snapshot: DetailsSnapshot;
@@ -120,6 +122,7 @@ export function buildDetails(
     action,
     status: response.status,
     ...(elapsedMs === undefined ? {} : { elapsedMs }),
+    ...(ui === undefined ? {} : { ui }),
     snapshot,
   };
   const rawCount = response.items?.length ?? 0;

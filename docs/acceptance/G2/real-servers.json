@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-11-30T06:18:09.200Z",
+  "capturedAt": "2026-11-30T06:41:11.316Z",
   "platform": "darwin",
   "arch": "arm64",
   "cases": [
@@ -71,9 +71,10 @@
         "status": "ok",
         "content": "(no results)",
         "freshness": "fresh",
-        "items": []
+        "items": [],
+        "generation": 1
       },
-      "elapsedMs": 146,
+      "elapsedMs": 137,
       "servers": [
         {
           "language": "go",
@@ -150,9 +151,10 @@
         "status": "ok",
         "content": "(no results)",
         "freshness": "fresh",
-        "items": []
+        "items": [],
+        "generation": 1
       },
-      "elapsedMs": 574,
+      "elapsedMs": 552,
       "servers": [
         {
           "language": "python",
@@ -231,9 +233,10 @@
         "status": "ok",
         "content": "(no results)",
         "freshness": "fresh",
-        "items": []
+        "items": [],
+        "generation": 1
       },
-      "elapsedMs": 21,
+      "elapsedMs": 24,
       "servers": [
         {
           "language": "rust",
@@ -320,11 +323,12 @@
         "content": "(no results)",
         "freshness": "unverified",
         "items": [],
+        "generation": 1,
         "warnings": [
           "diagnostics are unverified"
         ]
       },
-      "elapsedMs": 403,
+      "elapsedMs": 412,
       "servers": [
         {
           "language": "typescript",
@@ -352,7 +356,7 @@
       },
       "hover": {
         "status": "ok",
-        "content": "String e2e.Main.Greeter.greet()\nSource: *[jdt.ls-java-project](file:///private/var/folders/gy/mgqndl815b70zf9p_4spxjw80000gn/T/pi-lsp-e2e-java-OMPHwx/src/main/java/e2e/Main.java#5)*",
+        "content": "String e2e.Main.Greeter.greet()\nSource: *[jdt.ls-java-project](file:///private/var/folders/gy/mgqndl815b70zf9p_4spxjw80000gn/T/pi-lsp-e2e-java-oNVm3I/src/main/java/e2e/Main.java#5)*",
         "items": []
       },
       "symbols": {
@@ -422,11 +426,12 @@
             "freshness": "unverified"
           }
         ],
+        "generation": 1,
         "warnings": [
           "diagnostics are unverified"
         ]
       },
-      "elapsedMs": 2475,
+      "elapsedMs": 2505,
       "servers": [
         {
           "language": "java",

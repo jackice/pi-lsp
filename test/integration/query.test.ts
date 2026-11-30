@@ -115,6 +115,7 @@ describe("QueryService", () => {
     expect(second.status).toBe("ok");
     expect(second.content).toContain("src/main.ts:1:13");
     expect(second.nextCursor).toBeUndefined();
+    expect(second.pageAction).toBe("references");
   });
 
   it("invalidates cursors when a target file changes", async () => {
@@ -153,6 +154,23 @@ describe("QueryService", () => {
     if (cursor === undefined) throw new Error("expected a cursor");
     const page = await harness.query.execute({ action: "page", cursor, limit: 1 }, harness.context);
     expect(page.status).toBe("stale");
+  });
+
+  it("sanitizes server-controlled symbol names", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, {
+      FAKE_SYMBOLS: JSON.stringify([
+        {
+          name: "\u001B[31mevil\u001B[0m",
+          kind: 13,
+          range: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } },
+          selectionRange: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } },
+        },
+      ]),
+    });
+    const result = await harness.query.execute({ action: "document_symbols", file: "src/main.ts" }, harness.context);
+    expect(result.content).toContain("evil");
+    expect(result.content).not.toContain("\u001B");
   });
 
   it("bounds hover output", async () => {

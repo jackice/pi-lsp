@@ -70,6 +70,8 @@ export interface QueryResponse {
   items?: readonly QueryItem[];
   freshness?: "fresh" | "stale" | "unverified" | "pending" | "none";
   servers?: readonly { label: string; state: string }[];
+  generation?: number;
+  pageAction?: QueryAction;
 }
 
 export interface QueryItem {
@@ -154,9 +156,17 @@ export class QueryService {
     file: ResolvedFile,
     context: QueryContext,
   ): Promise<{ ok: true; lease: Lease; stores: ServerStores } | { ok: false; response: QueryResponse }> {
-    const root = await resolveWorkspaceRoot(adapterFor(file.language), file.path, context.worktreeRoot);
-    if (!root.ok) {
-      return { ok: false, response: error("error", root.code, root.message) };
+    const configuredRoot = context.config.roots[file.language];
+    let rootPath: string | undefined;
+    if (configuredRoot !== undefined) {
+      const joined = canonicalJoin(context.worktreeRoot, configuredRoot);
+      const canonical = joined === undefined ? undefined : await canonicalize(joined);
+      if (canonical !== undefined && isInside(file.path, canonical)) rootPath = canonical;
+    }
+    if (rootPath === undefined) {
+      const root = await resolveWorkspaceRoot(adapterFor(file.language), file.path, context.worktreeRoot);
+      if (!root.ok) return { ok: false, response: error("error", root.code, root.message) };
+      rootPath = root.value.root;
     }
     if (context.config.projectDisabled) {
       return { ok: false, response: error("denied", "E_DENIED", "LSP is disabled by project configuration") };
@@ -167,7 +177,7 @@ export class QueryService {
     const acquired = await this.manager.acquire(
       {
         language: file.language,
-        root: root.value.root,
+        root: rootPath,
         worktreeRoot: context.worktreeRoot,
         config: context.config,
         trusted: context.trusted,
@@ -236,6 +246,11 @@ export class QueryService {
     return { ok: true, lease: acquired.lease, stores: acquired.stores, snapshot: snapshot.value, releaseDocument };
   }
 
+  private async inputStillCurrent(snapshot: FileSnapshot): Promise<boolean> {
+    const read = await readSnapshot(snapshot.path, snapshot.uri);
+    return read.ok && read.value.hash === snapshot.hash;
+  }
+
   private async locationQuery(input: QueryInput, context: QueryContext, limit: number): Promise<QueryResponse> {
     const file = await this.resolveFile(context, input.file);
     if ("status" in file) return file;
@@ -267,6 +282,7 @@ export class QueryService {
         signal: context.signal,
       });
       if (!lease.server.isAlive()) return error("stale", "E_STALE", "language server generation changed");
+      if (!(await this.inputStillCurrent(snapshot))) return error("stale", "E_STALE", "input file changed during the request");
       return this.formatLocations(result, file, context, limit, lease, snapshot, input.action);
     } catch (caught) {
       return fromProtocolError(caught);
@@ -299,6 +315,7 @@ export class QueryService {
         { timeoutMs: QUERY_TIMEOUT_MS, signal: context.signal },
       );
       if (!lease.server.isAlive()) return error("stale", "E_STALE", "language server generation changed");
+      if (!(await this.inputStillCurrent(snapshot))) return error("stale", "E_STALE", "input file changed during the request");
       const text = hoverText(result);
       if (text.length === 0) return { status: "ok", content: "no hover information", items: [] };
       const bounded = boundText(text, HOVER_BYTES);
@@ -332,6 +349,7 @@ export class QueryService {
         { timeoutMs: QUERY_TIMEOUT_MS, signal: context.signal },
       );
       if (!lease.server.isAlive()) return error("stale", "E_STALE", "language server generation changed");
+      if (!(await this.inputStillCurrent(snapshot))) return error("stale", "E_STALE", "input file changed during the request");
       const items = documentSymbolItems(result, file, snapshot, context);
       const targetHashes = await this.collectTargetHashes(items, context);
       return this.paginate(items, file, context, lease, limit, "document_symbols", snapshot.hash, targetHashes);
@@ -361,6 +379,7 @@ export class QueryService {
         { timeoutMs: WORKSPACE_QUERY_TIMEOUT_MS, signal: context.signal },
       );
       if (!lease.server.isAlive()) return error("stale", "E_STALE", "language server generation changed");
+      if (!(await this.inputStillCurrent(snapshot))) return error("stale", "E_STALE", "input file changed during the request");
       const items = workspaceSymbolItems(result, snapshot, context);
       const targetHashes = await this.collectTargetHashes(items, context);
       return this.paginate(items, file, context, lease, limit, "workspace_symbols", snapshot.hash, targetHashes);
@@ -403,6 +422,14 @@ export class QueryService {
           record = await stores.diagnostics.waitForRecord(file.uri, 2_000, context.signal);
         }
       }
+      const currentNow = stores.documents.current(file.uri);
+      if (record !== undefined && currentNow !== undefined && (record.version !== currentNow.version || record.hash !== currentNow.hash)) {
+        stores.diagnostics.invalidate(file.uri);
+        record = undefined;
+        if (!stores.diagnostics.supportsPull) {
+          record = await stores.diagnostics.waitForRecord(file.uri, 2_000, context.signal);
+        }
+      }
       if (record === undefined) {
         return {
           status: "pending",
@@ -411,6 +438,7 @@ export class QueryService {
           items: [],
         };
       }
+      if (!(await this.inputStillCurrent(snapshot))) return error("stale", "E_STALE", "input file changed during the request");
       const items = record.diagnostics.map((diagnostic) => ({
         ...formatDiagnostic(diagnostic, file, snapshot, context),
         freshness: record.freshness,
@@ -418,6 +446,7 @@ export class QueryService {
       const targetHashes = await this.collectTargetHashes(items, context);
       const paginated = this.paginate(items, file, context, lease, limit, "diagnostics", snapshot.hash, targetHashes, record.freshness);
       if (record.truncated) paginated.warnings = [...(paginated.warnings ?? []), `diagnostics truncated (${record.dropped} dropped)`];
+      paginated.generation = lease.generation;
       if (record.freshness !== "fresh") {
         paginated.status = record.freshness === "pending" ? "pending" : "partial";
         paginated.warnings = [...(paginated.warnings ?? []), `diagnostics are ${record.freshness}`];
@@ -449,12 +478,22 @@ export class QueryService {
   private async reload(input: QueryInput, context: QueryContext): Promise<QueryResponse> {
     const file = await this.resolveFile(context, input.file);
     if ("status" in file) return file;
-    const root = await resolveWorkspaceRoot(adapterFor(file.language), file.path, context.worktreeRoot);
-    if (!root.ok) return error("error", root.code, root.message);
+    const configuredRoot = context.config.roots[file.language];
+    let rootPath: string | undefined;
+    if (configuredRoot !== undefined) {
+      const joined = canonicalJoin(context.worktreeRoot, configuredRoot);
+      const canonical = joined === undefined ? undefined : await canonicalize(joined);
+      if (canonical !== undefined && isInside(file.path, canonical)) rootPath = canonical;
+    }
+    if (rootPath === undefined) {
+      const root = await resolveWorkspaceRoot(adapterFor(file.language), file.path, context.worktreeRoot);
+      if (!root.ok) return error("error", root.code, root.message);
+      rootPath = root.value.root;
+    }
     const result = await this.manager.reload(
       {
         language: file.language,
-        root: root.value.root,
+        root: rootPath,
         worktreeRoot: context.worktreeRoot,
         config: context.config,
         trusted: context.trusted,
@@ -463,7 +502,7 @@ export class QueryService {
     );
     if (!result.ok) return fromManagerError(result.error);
     result.lease.release();
-    return { status: "ok", content: `reloaded ${file.language} server at ${displayPath(context.worktreeRoot, root.value.root)}`, items: [] };
+    return { status: "ok", content: `reloaded ${file.language} server at ${displayPath(context.worktreeRoot, rootPath)}`, items: [] };
   }
 
   private async page(cursor: string | undefined, limit: number, context: QueryContext): Promise<QueryResponse> {
@@ -486,12 +525,15 @@ export class QueryService {
     );
     if (page.status === "denied") return error("denied", "E_DENIED", "cursor belongs to another owner");
     if (page.status === "stale") return error("stale", "E_STALE", "cursor is stale");
+    const records = page.records.filter(isQueryItem);
     return {
       status: page.truncated ? "partial" : "ok",
       content: page.items.length === 0 ? "(no results)" : page.items.join("\n"),
       ...(page.truncated ? { truncated: true } : {}),
       ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
-      items: page.items.map(itemFromLine),
+      items: records.length > 0 ? records : page.items.map(itemFromLine),
+      pageAction: binding.action as QueryAction,
+      generation: binding.generation,
     };
   }
 
@@ -570,6 +612,7 @@ export class QueryService {
         },
         lines,
         selected.length,
+        items,
       );
       if (pagination !== "too_large") nextCursor = pagination.cursor;
     }
@@ -595,9 +638,6 @@ export class QueryService {
   ): Promise<QueryResponse> {
     const locations = normalizeLocations(result);
     if (locations.length === 0) return { status: "ok", content: "(no results)", items: [] };
-    const cache = new Map<string, FileSnapshot | undefined>();
-    let readBytes = 0;
-    let checkedPaths = 0;
     const items: QueryItem[] = [];
     const seen = new Set<string>();
     for (const location of locations) {
@@ -609,31 +649,19 @@ export class QueryService {
       let line = location.range.start.line + 1;
       let column = location.range.start.character + 1;
       let encoding: "utf-16" | undefined;
-      if (targetPath !== undefined && !external && checkedPaths < 100 && readBytes < 8 * 1024 * 1024) {
-        checkedPaths += 1;
-        let snapshot = cache.get(targetPath);
-        if (snapshot === undefined && !cache.has(targetPath)) {
-          const read = await readSnapshot(targetPath, location.uri);
-          snapshot = read.ok ? read.value : undefined;
-          cache.set(targetPath, snapshot);
-          readBytes += snapshot?.size ?? 0;
-        }
-        if (snapshot !== undefined) {
-          const text = lineText(snapshot.text, line);
-          if (text !== undefined) {
-            const converted = utf16ToCodePointColumn(text, location.range.start.character);
-            if (converted.ok) column = converted.character;
-            else encoding = "utf-16";
-          } else {
-            encoding = "utf-16";
-          }
+      if (targetPath !== undefined && targetPath === snapshot.path) {
+        const text = lineText(snapshot.text, line);
+        if (text !== undefined) {
+          const converted = utf16ToCodePointColumn(text, location.range.start.character);
+          if (converted.ok) column = converted.character;
+          else encoding = "utf-16";
         } else {
           encoding = "utf-16";
         }
       } else {
         encoding = "utf-16";
       }
-      const path = targetPath === undefined ? location.uri : displayPath(context.worktreeRoot, targetPath);
+      const path = sanitize(targetPath === undefined ? location.uri : displayPath(context.worktreeRoot, targetPath));
       const text = `${external ? "[external] " : ""}${path}:${line}:${column}${encoding === undefined ? "" : " [utf-16]"}`;
       items.push({ path, line, column, text, ...(external ? { external: true } : {}), ...(encoding === undefined ? {} : { encoding }) });
     }
@@ -711,6 +739,16 @@ function formatItem(item: QueryItem): string {
   return item.text;
 }
 
+function isQueryItem(value: unknown): value is QueryItem {
+  return (
+    isRecord(value) &&
+    typeof value.path === "string" &&
+    typeof value.line === "number" &&
+    typeof value.column === "number" &&
+    typeof value.text === "string"
+  );
+}
+
 function itemFromLine(line: string): QueryItem {
   const match = /^(?:\[external\] )?(.*):(\d+):(\d+)(?: \[utf-16\])?$/.exec(line);
   if (match === null) return { path: line, line: 0, column: 0, text: line };
@@ -737,15 +775,16 @@ function documentSymbolItems(
       if (!isRecord(symbol) || typeof symbol.name !== "string") continue;
       const range = ifRange(symbol.selectionRange) ?? ifRange(symbol.range);
       const kind = typeof symbol.kind === "number" ? kindName(symbol.kind) : "symbol";
+      const safeName = sanitize(symbol.name);
       if (range !== undefined) {
         const location = convertLocation(file.uri, range.start, context, snapshot);
         items.push({
           path: location.path,
           line: location.line,
           column: location.column,
-          text: `${"  ".repeat(Math.min(depth, 8))}${symbol.name} [${kind}] ${location.path}:${location.line}:${location.column}${location.encoding === undefined ? "" : " [utf-16]"}`,
+          text: `${"  ".repeat(Math.min(depth, 8))}${safeName} [${kind}] ${location.path}:${location.line}:${location.column}${location.encoding === undefined ? "" : " [utf-16]"}`,
           ...(location.encoding === undefined ? {} : { encoding: location.encoding }),
-          name: sanitize(symbol.name),
+          name: safeName,
           kind,
           depth: Math.min(depth, 8),
         });
@@ -768,6 +807,7 @@ function workspaceSymbolItems(
   for (const symbol of list) {
     if (!isRecord(symbol) || typeof symbol.name !== "string") continue;
     const kind = typeof symbol.kind === "number" ? kindName(symbol.kind) : "symbol";
+    const safeName = sanitize(symbol.name);
     const location = symbol.location;
     if (isRecord(location) && typeof location.uri === "string" && isRange(location.range)) {
       const target = convertLocation(location.uri, location.range.start, context, snapshot);
@@ -775,13 +815,13 @@ function workspaceSymbolItems(
         path: target.path,
         line: target.line,
         column: target.column,
-        text: `${symbol.name} [${kind}] ${target.path}:${target.line}:${target.column}${target.encoding === undefined ? "" : " [utf-16]"}`,
+        text: `${safeName} [${kind}] ${target.path}:${target.line}:${target.column}${target.encoding === undefined ? "" : " [utf-16]"}`,
         ...(target.encoding === undefined ? {} : { encoding: target.encoding }),
-        name: sanitize(symbol.name),
+        name: safeName,
         kind,
       });
     } else {
-      items.push({ path: "", line: 0, column: 0, text: `${symbol.name} [${kind}] (unresolved)` });
+      items.push({ path: "", line: 0, column: 0, text: `${safeName} [${kind}] (unresolved)` });
     }
   }
   void snapshot;
@@ -802,7 +842,7 @@ function convertLocation(
   inputSnapshot: FileSnapshot,
 ): ConvertedLocation {
   const targetPath = safePath(uri);
-  const path = targetPath === undefined ? uri : displayPath(context.worktreeRoot, targetPath);
+  const path = sanitize(targetPath === undefined ? uri : displayPath(context.worktreeRoot, targetPath));
   const line = start.line + 1;
   if (targetPath !== undefined && targetPath === inputSnapshot.path) {
     const text = lineText(inputSnapshot.text, line);
@@ -832,9 +872,9 @@ function formatDiagnostic(
     encoding = "utf-16";
   }
   const severity = severityName(diagnostic.severity);
-  const code = diagnostic.code === undefined ? "" : `(${String(diagnostic.code)})`;
-  const source = diagnostic.source === undefined ? "" : `${diagnostic.source}: `;
-  const path = displayPath(context.worktreeRoot, file.path);
+  const code = diagnostic.code === undefined ? "" : `(${sanitize(String(diagnostic.code))})`;
+  const source = diagnostic.source === undefined ? "" : `${sanitize(diagnostic.source)}: `;
+  const path = sanitize(displayPath(context.worktreeRoot, file.path));
   return {
     path,
     line,
@@ -842,8 +882,8 @@ function formatDiagnostic(
     text: `${path}:${line}:${column} ${severity} ${source}${sanitize(diagnostic.message)}${code}${encoding === undefined ? "" : " [utf-16]"}`,
     ...(encoding === undefined ? {} : { encoding }),
     severity: severity === "error" || severity === "warning" || severity === "info" || severity === "hint" ? severity : "diagnostic",
-    ...(diagnostic.code === undefined ? {} : { code: String(diagnostic.code) }),
-    message: diagnostic.message,
+    ...(diagnostic.code === undefined ? {} : { code: sanitize(String(diagnostic.code)) }),
+    message: sanitize(diagnostic.message),
   };
 }
 

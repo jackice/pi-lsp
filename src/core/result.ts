@@ -21,6 +21,7 @@ export interface SnapshotEntry {
   cursor: string;
   binding: CursorBinding;
   items: readonly string[];
+  records: readonly unknown[];
   offset: number;
   createdAt: number;
   lastUsedAt: number;
@@ -34,6 +35,7 @@ export interface Pagination {
 export interface PageResult {
   status: "ok" | "stale" | "denied" | "cancelled";
   items: string[];
+  records: readonly unknown[];
   nextCursor?: string;
   truncated: boolean;
 }
@@ -60,7 +62,12 @@ export class SnapshotPager {
     this.maxSnapshotBytes = options.maxSnapshotBytes ?? MAX_SNAPSHOT_BYTES;
   }
 
-  create(binding: CursorBinding, items: readonly string[], offset: number): Pagination | "too_large" {
+  create(
+    binding: CursorBinding,
+    items: readonly string[],
+    offset: number,
+    records: readonly unknown[] = [],
+  ): Pagination | "too_large" {
     const bytes = Buffer.byteLength(JSON.stringify(items), "utf8");
     if (bytes > this.maxSnapshotBytes) return "too_large";
     this.prune();
@@ -75,6 +82,7 @@ export class SnapshotPager {
       cursor,
       binding,
       items,
+      records,
       offset,
       createdAt: now,
       lastUsedAt: now,
@@ -94,14 +102,16 @@ export class SnapshotPager {
     maxBytes = Number.POSITIVE_INFINITY,
   ): PageResult {
     const entry = this.entries.get(cursor);
-    if (entry === undefined) return { status: "stale", items: [], truncated: false };
-    if (entry.binding.ownerId !== expected.ownerId) return { status: "denied", items: [], truncated: false };
-    if (entry.binding.worktreeRoot !== expected.worktreeRoot) return { status: "stale", items: [], truncated: false };
+    if (entry === undefined) return { status: "stale", items: [], records: [], truncated: false };
+    if (entry.binding.ownerId !== expected.ownerId) return { status: "denied", items: [], records: [], truncated: false };
+    if (entry.binding.worktreeRoot !== expected.worktreeRoot) {
+      return { status: "stale", items: [], records: [], truncated: false };
+    }
     if (this.now() - entry.createdAt > this.ttlMs) {
       this.entries.delete(cursor);
-      return { status: "stale", items: [], truncated: false };
+      return { status: "stale", items: [], records: [], truncated: false };
     }
-    if (!stillValid()) return { status: "stale", items: [], truncated: false };
+    if (!stillValid()) return { status: "stale", items: [], records: [], truncated: false };
     const window = entry.items.slice(entry.offset, entry.offset + limit);
     const items: string[] = [];
     let used = 0;
@@ -122,6 +132,7 @@ export class SnapshotPager {
     return {
       status: "ok",
       items,
+      records: entry.records.slice(entry.offset, nextOffset),
       ...(truncated ? { nextCursor: cursor } : {}),
       truncated,
     };

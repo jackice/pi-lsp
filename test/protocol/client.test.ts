@@ -13,6 +13,7 @@ import { BoundedFrameReader, BoundedFrameWriter } from "../../src/protocol/frame
 interface Harness {
   client: ProtocolClient;
   server: MessageConnection;
+  toClient: PassThrough;
   close(): void;
 }
 
@@ -34,6 +35,7 @@ function connected(options: ClientOptions = {}): Harness {
   return {
     client,
     server,
+    toClient: serverToClient,
     close: () => {
       client.dispose();
       server.dispose();
@@ -127,6 +129,18 @@ describe("ProtocolClient", () => {
     await h.server.sendNotification("textDocument/publishDiagnostics", { uri: "file:///tmp/a.ts", diagnostics: [] });
     await expect(received.promise).resolves.toEqual({ uri: "file:///tmp/a.ts", diagnostics: [] });
     h.close();
+  });
+
+  it("fails pending requests and reports a fatal protocol error", async () => {
+    const h = connected();
+    const fatal = Promise.withResolvers<ProtocolError>();
+    h.client.onFatal((error) => fatal.resolve(error));
+    h.server.onRequest("test/never", () => new Promise(() => undefined));
+    const pending = h.client.request("test/never", {}, { timeoutMs: 5_000 });
+    h.toClient.write("Content-Length: 99999999\r\n\r\n");
+    await expect(pending).rejects.toMatchObject({ code: "E_PROTOCOL" });
+    await expect(fatal.promise).resolves.toMatchObject({ code: "E_PROTOCOL" });
+    h.server.dispose();
   });
 
   it("rejects new requests after dispose", async () => {

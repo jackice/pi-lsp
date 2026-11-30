@@ -185,7 +185,10 @@ export class ServerManager {
     const existing = this.instances.get(key);
     if (existing !== undefined && existing.state === "READY") return { ok: true, lease: this.makeLease(existing) };
     if (existing !== undefined && existing.state === "STOPPING") {
-      await this.waitForStop(existing);
+      const stopped = await this.waitForStop(existing);
+      if (!stopped) {
+        return { ok: false, error: new ManagerError("E_BUSY", "previous server generation is still stopping") };
+      }
     }
     const failure = this.failures.get(key);
     const now = Date.now();
@@ -235,7 +238,9 @@ export class ServerManager {
     if (this.disposed) return;
     this.disposed = true;
     clearInterval(this.idleTimer);
-    for (const attempt of this.attempts.values()) attempt.controller.abort();
+    const attempts = [...this.attempts.values()];
+    for (const attempt of attempts) attempt.controller.abort();
+    await Promise.allSettled(attempts.map((attempt) => attempt.promise));
     await Promise.allSettled([...this.instances.values()].map((instance) => this.stopInstance(instance, "dispose")));
   }
 
@@ -431,9 +436,12 @@ export class ServerManager {
       const onAbort = (): void => abort.abort();
       signal.addEventListener("abort", onAbort, { once: true });
       let init: unknown;
+      const spawnFailure = new Promise<never>((_, reject) => {
+        serverProcess.child.once("error", (error: Error) => reject(new ManagerError("E_START", error.message)));
+      });
       try {
-        init = await client
-          .request<{ capabilities?: unknown; serverInfo?: unknown }>(
+        init = await Promise.race([
+          client.request<{ capabilities?: unknown; serverInfo?: unknown }>(
             "initialize",
             {
               processId: process.pid,
@@ -446,8 +454,9 @@ export class ServerManager {
                 : { initializationOptions: configured.initializationOptions }),
             },
             { timeoutMs, signal: abort.signal },
-          )
-          .finally(() => signal.removeEventListener("abort", onAbort));
+          ),
+          spawnFailure,
+        ]).finally(() => signal.removeEventListener("abort", onAbort));
       } catch (error) {
         if (error instanceof ProtocolError && (error.code === "E_TIMEOUT" || error.code === "E_CANCELLED")) throw error;
         throw new ManagerError("E_START", error instanceof Error ? error.message : String(error));
@@ -491,17 +500,39 @@ export class ServerManager {
         dataDir,
         cleanupFailed: false,
       };
+      const current = this.instances.get(key);
+      if (current !== undefined && current.state !== "STOPPED") {
+        throw new ManagerError("E_BUSY", "server generation already exists");
+      }
       this.instances.set(key, instance);
       client.onClose(() => this.handleUnexpectedClose(instance));
+      client.onFatal(() => this.handleUnexpectedClose(instance));
       signal.removeEventListener("abort", onAbort);
       return instance;
     } catch (error) {
       if (client !== undefined) client.dispose();
+      let clean = true;
       if (processHandle !== undefined) {
-        await terminateProcessGroup(processHandle).catch(() => ({ clean: false, forced: true }));
+        const terminated = await terminateProcessGroup(processHandle).catch(() => ({ clean: false, forced: true }));
+        clean = terminated.clean;
       }
-      if (dataDir !== undefined) await dataDir.release().catch(() => undefined);
-      this.reserved = Math.max(0, this.reserved - 1);
+      if (dataDir !== undefined && clean) await dataDir.release().catch(() => undefined);
+      if (clean) {
+        this.reserved = Math.max(0, this.reserved - 1);
+      } else if (processHandle !== undefined) {
+        this.orphans.push({
+          key,
+          language: request.language,
+          root: request.root,
+          generation: this.generations.get(key) ?? 0,
+          state: "STOPPED",
+          pid: processHandle.pid,
+          leaseCount: 0,
+          startedAt: Date.now(),
+          lastUsedAt: Date.now(),
+          cleanupFailed: true,
+        });
+      }
       throw toManagerError(error);
     }
   }
@@ -534,7 +565,10 @@ export class ServerManager {
     instance.state = "STOPPING";
     this.logger.info(`stopping ${instance.language} server (${reason}) generation ${instance.generation}`);
     for (const hook of instance.beforeStop) {
-      await Promise.resolve(hook()).catch(() => undefined);
+      await Promise.race([
+        Promise.resolve(hook()).catch(() => undefined),
+        delay(2_000).then(() => undefined),
+      ]);
     }
     await this.tryGracefulShutdown(instance);
     const terminated = await terminateProcessGroup(instance.process).catch(() => ({ clean: false, forced: true }));
@@ -543,11 +577,11 @@ export class ServerManager {
       await instance.dataDir?.release().catch(() => undefined);
       this.reserved = Math.max(0, this.reserved - 1);
       instance.state = "STOPPED";
-      this.instances.delete(instance.key);
+      if (this.instances.get(instance.key) === instance) this.instances.delete(instance.key);
     } else {
       instance.cleanupFailed = true;
       instance.state = "STOPPED";
-      this.instances.delete(instance.key);
+      if (this.instances.get(instance.key) === instance) this.instances.delete(instance.key);
       this.orphans.push({
         key: instance.key,
         language: instance.language,
@@ -580,7 +614,7 @@ export class ServerManager {
     const terminated = await terminateProcessGroup(instance.process).catch(() => ({ clean: false, forced: true }));
     instance.client.dispose();
     instance.state = "STOPPED";
-    this.instances.delete(instance.key);
+    if (this.instances.get(instance.key) === instance) this.instances.delete(instance.key);
     if (terminated.clean) {
       await instance.dataDir?.release().catch(() => undefined);
       this.reserved = Math.max(0, this.reserved - 1);
@@ -613,11 +647,12 @@ export class ServerManager {
     });
   }
 
-  private async waitForStop(instance: Instance): Promise<void> {
+  private async waitForStop(instance: Instance): Promise<boolean> {
     const deadline = Date.now() + 10_000;
     while (instance.state === "STOPPING" && Date.now() < deadline) {
       await delay(25);
     }
+    return instance.state !== "STOPPING";
   }
 
   private async evictIdle(idleTimeoutMs: number): Promise<void> {

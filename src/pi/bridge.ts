@@ -19,7 +19,7 @@ import {
 import { canonicalize, displayPath, isInside } from "../core/paths.js";
 import { QueryService, type QueryAction, type QueryContext, type QueryResponse } from "../core/query.js";
 import { buildDetails } from "../core/result-details.js";
-import { SnapshotPager, boundText } from "../core/result.js";
+import { HARD_OUTPUT_BYTES, SnapshotPager, boundText } from "../core/result.js";
 import { ServerManager } from "../core/server-manager.js";
 import { MutationBatcher, extractChangedPaths } from "./mutation.js";
 import { renderLspCall, renderLspResult } from "./renderer.js";
@@ -104,6 +104,7 @@ class Bridge {
   private transition: Promise<void> = Promise.resolve();
   private compatMode = false;
   private readonly baselines = new Map<string, Map<string, number>>();
+  private unreclaimedPids: number[] = [];
 
   constructor(pi: ExtensionAPI, options: LspExtensionOptions) {
     this.pi = pi;
@@ -195,6 +196,14 @@ class Bridge {
         outcome = { ok: true, message: "lsp already enabled" };
         return;
       }
+      this.unreclaimedPids = this.unreclaimedPids.filter(alivePid);
+      if (this.unreclaimedPids.length > 0) {
+        outcome = {
+          ok: false,
+          message: "lsp stays disabled: a previous language server process group could not be confirmed reaped",
+        };
+        return;
+      }
       const worktreeRoot = await canonicalize(ctx.cwd);
       if (worktreeRoot === undefined) {
         outcome = { ok: false, message: "lsp cannot resolve the canonical workspace" };
@@ -241,8 +250,14 @@ class Bridge {
       owner.query.dispose();
       this.baselines.clear();
       this.removeActiveTool();
+      const beforeDispose = owner.manager.status().filter((status) => status.cleanupFailed && status.pid !== undefined);
+      this.unreclaimedPids = [...this.unreclaimedPids, ...beforeDispose.map((status) => status.pid as number)];
       await owner.manager.dispose();
-      const failed = owner.manager.status().some((status) => status.cleanupFailed);
+      for (const status of owner.manager.status()) {
+        if (status.cleanupFailed && status.pid !== undefined) this.unreclaimedPids.push(status.pid);
+      }
+      this.unreclaimedPids = [...new Set(this.unreclaimedPids)].filter(alivePid);
+      const failed = this.unreclaimedPids.length > 0;
       this.owner = undefined;
       if (failed) outcome = { ok: false, message: `lsp disabled; cleanup failed (${reason})` };
     });
@@ -304,9 +319,17 @@ class Bridge {
         context,
       );
       if (this.owner?.runId !== runId) return textResult("lsp owner changed; result discarded", true);
+      const bounded = boundText(result.content, HARD_OUTPUT_BYTES);
+      const response = bounded.truncated ? { ...result, content: bounded.text, truncated: true } : result;
+      const action = response.pageAction ?? (params.action as QueryAction);
       return {
-        content: [{ type: "text", text: result.content }],
-        details: buildDetails(result, params.action as QueryAction, Math.round(performance.now() - startedAt)),
+        content: [{ type: "text", text: response.content }],
+        details: buildDetails(
+          response,
+          action,
+          Math.round(performance.now() - startedAt),
+          this.owner.config.user.ui,
+        ),
         isError: result.status === "error" || result.status === "denied" || result.status === "unsupported",
       };
     } finally {
@@ -326,6 +349,7 @@ class Bridge {
     });
     if (paths.length === 0) return undefined;
     if (owner.config.user.warmOnEdit === true) this.warmInBackground(owner, paths);
+    if (owner.config.user.diagnosticsAttachment === false) return undefined;
     const pending = owner.batcher.register(paths);
     if (pending === undefined) return undefined;
     const text = await pending;
@@ -395,8 +419,10 @@ class Bridge {
   private describeDelta(file: string, result: QueryResponse): string {
     const owner = this.owner;
     if (owner === undefined) return `${file}: ${result.content}`;
-    const key = `${owner.runId}:${file}`;
+    const key = `${owner.runId}:${result.generation ?? 0}:${file}`;
     const current = countsFrom(result.items ?? []);
+    const truncated = result.truncated === true || (result.warnings ?? []).some((warning) => warning.includes("truncated"));
+    if (truncated) return `${file}: current ${current.size} diagnostic entries (truncated)`;
     const baseline = this.baselines.get(key);
     this.baselines.set(key, current);
     return describeDelta(file, baseline, current);
@@ -465,5 +491,14 @@ function validateInput(input: LspToolInput): string | undefined {
 }
 
 function textResult(text: string, isError: boolean): { content: Array<{ type: "text"; text: string }>; details: unknown; isError: boolean } {
-  return { content: [{ type: "text", text }], details: undefined, isError };
+  return { content: [{ type: "text", text: boundText(text, HARD_OUTPUT_BYTES).text }], details: undefined, isError };
+}
+
+function alivePid(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }

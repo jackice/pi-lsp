@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -136,14 +136,18 @@ describe("resolveServer", () => {
 
   it("allows an authorized project-local executable in a trusted worktree", async () => {
     const root = await tempDir();
-    const program = join(root, ".venv", "bin", "basedpyright-langserver");
+    const canonicalRoot = await realpath(root);
+    const program = join(canonicalRoot, ".venv", "bin", "basedpyright-langserver");
     await touch(program, "#!/bin/sh\n");
     await chmod(program, 0o755);
-    const user = parseUserConfig({ servers: { python: { command: [program, "--stdio"] } } }, "/tmp/lsp.json").config;
+    const user = parseUserConfig(
+      { projects: { [canonicalRoot]: { servers: { python: { command: [program, "--stdio"] } } } } },
+      "/tmp/lsp.json",
+    ).config;
     const result = await resolveServer({
       language: "python",
       worktreeRoot: root,
-      config: mergeConfig(user, {}, root),
+      config: mergeConfig(user, {}, await realpath(root)),
       trusted: true,
       agentDir: root,
       env: { PATH: "" },
@@ -156,16 +160,44 @@ describe("resolveServer", () => {
     const program = join(root, ".venv", "bin", "basedpyright-langserver");
     await touch(program, "#!/bin/sh\n");
     await chmod(program, 0o755);
-    const user = parseUserConfig({ servers: { python: { command: [program] } } }, "/tmp/lsp.json").config;
+    const canonicalRoot = await realpath(root);
+    const user = parseUserConfig(
+      { projects: { [canonicalRoot]: { servers: { python: { command: [program] } } } } },
+      "/tmp/lsp.json",
+    ).config;
     const result = await resolveServer({
       language: "python",
       worktreeRoot: root,
-      config: mergeConfig(user, {}, root),
+      config: mergeConfig(user, {}, await realpath(root)),
       trusted: false,
       agentDir: root,
       env: { PATH: "", XDG_DATA_HOME: join(root, "no-mason") },
     });
     expect(result).toMatchObject({ ok: false, code: "E_TRUST" });
+  });
+
+  it("does not let a global bare command authorize a worktree executable", async () => {
+    const root = await tempDir();
+    const bin = join(root, ".venv", "bin");
+    const program = join(bin, "basedpyright-langserver");
+    await touch(program, "#!/bin/sh\n");
+    await chmod(program, 0o755);
+    const user = parseUserConfig(
+      {
+        servers: { python: { command: ["basedpyright-langserver", "--stdio"] } },
+        systemPathDirs: [bin],
+      },
+      "/tmp/lsp.json",
+    ).config;
+    const result = await resolveServer({
+      language: "python",
+      worktreeRoot: root,
+      config: mergeConfig(user, {}, root),
+      trusted: true,
+      agentDir: root,
+      env: { PATH: "", XDG_DATA_HOME: join(root, "no-mason") },
+    });
+    expect(result).toMatchObject({ ok: false, code: "E_DENIED" });
   });
 
   it("caches by config fingerprint", async () => {

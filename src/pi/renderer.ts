@@ -4,6 +4,7 @@ import { Text } from "@earendil-works/pi-tui";
 import type { Component } from "@earendil-works/pi-tui";
 import type { LspToolInput } from "./bridge.js";
 import { toLspViewModel, type LspViewModelLike } from "../ui/adapter.js";
+import { isRecord } from "../core/guards.js";
 
 const require = createRequire(import.meta.url);
 const STATE_KEY = Symbol.for("pi-lsp.renderer.view");
@@ -71,7 +72,7 @@ export function renderLspResult(
 ): Component {
   const text = textContent(result);
   const model = toLspViewModel(result.details);
-  const loaded = model === undefined ? undefined : loadModules();
+  const loaded = model === undefined || uiForcedText(result.details) ? undefined : loadModules();
   if (model === undefined || loaded === undefined) return new Text(sanitize(text));
   const state = context.state;
   if (typeof state !== "object" || state === null) {
@@ -86,6 +87,10 @@ export function renderLspResult(
   const created = createView(loaded, theme, model, options.expanded);
   store[STATE_KEY] = { details: result.details, expanded: options.expanded, theme, view: created };
   return safeView(created, text);
+}
+
+function uiForcedText(details: unknown): boolean {
+  return isRecord(details) && details.ui === "text";
 }
 
 function createView(

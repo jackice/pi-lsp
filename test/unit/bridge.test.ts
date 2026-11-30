@@ -265,6 +265,43 @@ describe("Pi bridge", () => {
     await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
   });
 
+  it("bounds oversized server error messages", async () => {
+    const root = await workspace();
+    const agentDir = join(root, "agent");
+    await mkdir(agentDir, { recursive: true });
+    await writeFile(
+      join(agentDir, "lsp.json"),
+      JSON.stringify({
+        servers: {
+          typescript: {
+            command: [process.execPath, fakeServer],
+            env: { FAKE_ERROR: "x".repeat(40_000) },
+          },
+        },
+      }),
+    );
+    const host = mockHost();
+    createLspExtension({ agentDir })(host.pi);
+    const ctx = context(root);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, ctx);
+    const toggle = host.commands.get("lsp");
+    if (toggle === undefined) throw new Error("missing command");
+    await toggle("on", ctx);
+    const tool = host.tools.get("lsp");
+    if (tool === undefined) throw new Error("missing tool");
+    const result = await tool.execute(
+      "id",
+      { action: "definition", file: "src/main.ts", line: 1, column: 7 },
+      undefined,
+      undefined,
+      context(root) as unknown as ExtensionToolContext,
+    );
+    const text = result.content[0]?.type === "text" ? result.content[0].text : "";
+    expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(12 * 1024);
+    expect(result.isError).toBe(true);
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
   it("denies execution from a different worktree", async () => {
     const root = await workspace();
     const other = await workspace();

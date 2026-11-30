@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
@@ -179,6 +179,40 @@ describe("ServerManager", () => {
     if (!second.ok) return;
     expect(second.lease.generation).toBe(2);
     second.lease.release();
+  });
+
+  it("returns E_START instead of crashing on a bad executable", async () => {
+    const root = await tempDir();
+    const program = join(root, "bad-server");
+    await writeFile(program, "#!/definitely/missing/interpreter\n");
+    await chmod(program, 0o755);
+    const canonicalRoot = await realpath(root);
+    const user = parseUserConfig(
+      { projects: { [canonicalRoot]: { servers: { typescript: { command: [program] } } } } },
+      "/tmp/lsp.json",
+    ).config;
+    const instance = manager(root, { startupTimeoutMs: 1_000 });
+    const result = await instance.acquire({
+      language: "typescript",
+      root,
+      worktreeRoot: root,
+      config: mergeConfig(user, {}, canonicalRoot),
+      trusted: true,
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: "E_START" } });
+    expect(instance.status()).toEqual([]);
+  });
+
+  it("bounds beforeStop hooks during dispose", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const result = await instance.acquire(request(root));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    result.lease.server.beforeStop.add(() => new Promise(() => undefined));
+    const started = Date.now();
+    await instance.dispose();
+    expect(Date.now() - started).toBeLessThan(5_000);
   });
 
   it("cancels an in-flight start when the waiter aborts", async () => {

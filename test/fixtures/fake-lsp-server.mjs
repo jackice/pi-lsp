@@ -121,6 +121,10 @@ function handle(message) {
   if (message.id !== undefined) {
     const envResult = (key) => (process.env[key] === undefined ? undefined : JSON.parse(process.env[key]));
     if (message.method === "textDocument/definition") {
+      if (process.env.FAKE_ERROR !== undefined) {
+        write({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: process.env.FAKE_ERROR } });
+        return;
+      }
       write({ jsonrpc: "2.0", id: message.id, result: envResult("FAKE_DEFINITION") ?? [] });
       return;
     }

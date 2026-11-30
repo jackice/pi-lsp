@@ -19,7 +19,7 @@ Status: PARTIAL. SIGKILL cleanup, TUI PTY replay, and real hashline events are n
 ## G1 — mock/unit/protocol
 
 `npm run typecheck && npm run lint && npm run test:unit && npm run test:protocol` passed locally with
-127 tests. See repository CI and the commands in the release report.
+133 tests. See repository CI and the commands in the release report.
 
 ## G2 — real servers
 
@@ -35,10 +35,11 @@ Linux x64 has not been run; G2 is not complete until it is.
 
 `npx tsx scripts/acceptance/bench.ts` → `G3/bench.json`.
 
-- 30 warm definition queries: p95 0.65 ms (client + fake server), 0 failures.
-- 100 start/dispose lifecycles: `aliveAfter: 0`, median 22.75 ms, p95 28.42 ms.
-- Post-READY crash recovery, in-use document protection, byte-budgeted paging, and hashline
-  `structuredContent` preservation are covered by the suite.
+- 30 warm definition queries: p95 0.62 ms (client + fake server), 0 failures.
+- 100 start/dispose lifecycles: `aliveAfter: 0`, median 23.62 ms, p95 26.18 ms.
+- Post-READY crash recovery, in-use document protection, byte-budgeted paging, hashline
+  `structuredContent` preservation, protocol-fatal teardown, bounded shutdown hooks, spawn errors,
+  target-hash cursor invalidation, and 12 KiB final output bounds are covered by the suite.
 
 Fault injection, 1-second auto-feedback deadline under a real edit, cursor invalidation matrix, and
 Token A/B are not yet complete.

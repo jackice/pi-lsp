@@ -22,6 +22,7 @@ export class ManagedProcess {
   constructor(child: ChildProcess, pid: number) {
     this.child = child;
     this.pid = pid;
+    child.on("error", () => undefined);
     const exit = Promise.withResolvers<ProcessExit>();
     this.exitPromise = exit.promise;
     child.once("exit", (code, signal) => {
@@ -67,6 +68,8 @@ export function spawnManaged(spec: SpawnSpec): ManagedProcess {
     shell: false,
   });
   if (child.pid === undefined) {
+    // 保留一个 error 监听，避免异步 'error' 未被观察导致宿主崩溃。
+    child.on("error", () => undefined);
     throw new Error(`failed to spawn ${spec.command}`);
   }
   return new ManagedProcess(child, child.pid);

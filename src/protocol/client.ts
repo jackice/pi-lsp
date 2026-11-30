@@ -67,6 +67,7 @@ export class ProtocolClient {
   private readonly handlers: ProtocolHandlers;
   private readonly defaultTimeoutMs: number;
   private readonly pendingRequests = new Set<(error: ProtocolError) => void>();
+  private readonly fatalListeners = new Set<(error: ProtocolError) => void>();
   private disposed = false;
   private closed = false;
 
@@ -80,6 +81,7 @@ export class ProtocolClient {
       this.closed = true;
       this.rejectPending(new ProtocolError("E_PROTOCOL", "connection closed"));
     });
+    this.connection.onError(([error]) => this.handleFatal(error));
   }
 
   static connect(input: Readable, output: Writable, options: ProtocolClientOptions = {}): ProtocolClient {
@@ -148,9 +150,39 @@ export class ProtocolClient {
     return promise.finally(() => source.dispose());
   }
 
-  async notify(method: string, params: unknown): Promise<void> {
+  async notify(method: string, params: unknown, timeoutMs = 2_000): Promise<void> {
     if (this.disposed) throw new ProtocolError("E_DISPOSED", "protocol client disposed");
-    await this.connection.sendNotification(method, params);
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const timer = setTimeout(() => reject(new ProtocolError("E_TIMEOUT", `notification timed out: ${method}`, true)), timeoutMs);
+    this.connection.sendNotification(method, params).then(
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(mapServerError(error));
+      },
+    );
+    return promise;
+  }
+
+  onFatal(listener: (error: ProtocolError) => void): () => void {
+    this.fatalListeners.add(listener);
+    return () => this.fatalListeners.delete(listener);
+  }
+
+  private handleFatal(error: Error): void {
+    if (this.closed) return;
+    this.closed = true;
+    const fatal = new ProtocolError("E_PROTOCOL", `protocol error: ${error.message}`);
+    this.rejectPending(fatal);
+    for (const listener of this.fatalListeners) listener(fatal);
+    try {
+      this.connection.dispose();
+    } catch {
+      // 连接已损坏，dispose 失败不影响 pending 清理。
+    }
   }
 
   onClose(listener: () => void): () => void {
