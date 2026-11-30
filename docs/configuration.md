@@ -40,7 +40,7 @@ Path: `join(getAgentDir(), "lsp.json")` (normally `~/.pi/agent/lsp.json`; `--age
 | `masonBin` | Absolute Mason `bin` directory. Without it, `$XDG_DATA_HOME/nvim/mason/bin` (or `~/.local/share/nvim/mason/bin`) is used. |
 | `systemPathDirs` | Additional authorized executable directories. Entries must be absolute. |
 | `maxServers` | Active server budget per Pi process, 1–5. Default 2. |
-| `warmOnEdit` | Reserved for P1; P0 does not start servers from edits. |
+| `warmOnEdit` | Background-start diagnostics after successful edits in an enabled, trusted session. Never blocks the edit; default false. |
 | `ui` | `auto` (rich UI when TUI and `@jackice/pi-ui` ≥ 0.9.1 are available) or `text`. |
 | `diagnosticsAttachment` | Attach bounded diagnostics after successful edits. Default true. |
 | `servers.<lang>.command` | Explicit argv array. `shell=false`; the program must be absolute or a bare name searched in authorized directories. |

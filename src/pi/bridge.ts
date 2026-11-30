@@ -17,12 +17,13 @@ import {
   type EffectiveConfig,
 } from "../config.js";
 import { canonicalize, displayPath, isInside } from "../core/paths.js";
-import { QueryService, type QueryAction, type QueryContext } from "../core/query.js";
+import { QueryService, type QueryAction, type QueryContext, type QueryResponse } from "../core/query.js";
 import { buildDetails } from "../core/result-details.js";
 import { SnapshotPager, boundText } from "../core/result.js";
 import { ServerManager } from "../core/server-manager.js";
 import { MutationBatcher, extractChangedPaths } from "./mutation.js";
 import { renderLspCall, renderLspResult } from "./renderer.js";
+import { countsFrom, describeDelta } from "./diagnostics-delta.js";
 
 const LSP_TOOL = "lsp";
 const MAX_DIAGNOSTIC_TEXT_BYTES = 2048;
@@ -102,6 +103,7 @@ class Bridge {
   private owner: OwnerState | undefined;
   private transition: Promise<void> = Promise.resolve();
   private compatMode = false;
+  private readonly baselines = new Map<string, Map<string, number>>();
 
   constructor(pi: ExtensionAPI, options: LspExtensionOptions) {
     this.pi = pi;
@@ -237,6 +239,7 @@ class Bridge {
       owner.abort.abort();
       owner.batcher.dispose();
       owner.query.dispose();
+      this.baselines.clear();
       this.removeActiveTool();
       await owner.manager.dispose();
       const failed = owner.manager.status().some((status) => status.cleanupFailed);
@@ -322,6 +325,7 @@ class Bridge {
       isError: event.isError,
     });
     if (paths.length === 0) return undefined;
+    if (owner.config.user.warmOnEdit === true) this.warmInBackground(owner, paths);
     const pending = owner.batcher.register(paths);
     if (pending === undefined) return undefined;
     const text = await pending;
@@ -358,12 +362,44 @@ class Bridge {
         },
       );
       if (result.freshness === "fresh" && (result.status === "ok" || result.status === "partial")) {
-        parts.push(`${file}: ${result.content}`);
+        parts.push(this.describeDelta(file, result));
       }
     }
     if (parts.length === 0) return undefined;
     const bounded = boundText(`LSP diagnostics (fresh):\n${parts.join("\n")}`, MAX_DIAGNOSTIC_TEXT_BYTES);
     return bounded.text;
+  }
+
+  private warmInBackground(owner: OwnerState, paths: readonly string[]): void {
+    for (const rawPath of paths.slice(0, 10)) {
+      void (async () => {
+        const canonical = await canonicalize(rawPath.startsWith("/") ? rawPath : join(owner.worktreeRoot, rawPath));
+        if (canonical === undefined || !isInside(canonical, owner.worktreeRoot)) return;
+        if (detectLanguage(canonical) === undefined) return;
+        if (this.owner?.runId !== owner.runId) return;
+        await owner.query.execute(
+          { action: "diagnostics", file: displayPath(owner.worktreeRoot, canonical), limit: 10 },
+          {
+            ownerId: owner.id,
+            worktreeRoot: owner.worktreeRoot,
+            agentDir: this.agentDir(),
+            config: owner.config,
+            trusted: owner.trusted,
+            signal: owner.abort.signal,
+          },
+        );
+      })().catch(() => undefined);
+    }
+  }
+
+  private describeDelta(file: string, result: QueryResponse): string {
+    const owner = this.owner;
+    if (owner === undefined) return `${file}: ${result.content}`;
+    const key = `${owner.runId}:${file}`;
+    const current = countsFrom(result.items ?? []);
+    const baseline = this.baselines.get(key);
+    this.baselines.set(key, current);
+    return describeDelta(file, baseline, current);
   }
 
   private planModeDetected(): boolean {

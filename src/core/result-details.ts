@@ -122,11 +122,13 @@ export function buildDetails(
     ...(elapsedMs === undefined ? {} : { elapsedMs }),
     snapshot,
   };
-  if (response.truncated === true) {
+  const rawCount = response.items?.length ?? 0;
+  if (response.truncated === true || rawCount > DETAILS_MAX_RECORDS) {
     details.truncation = {
       truncated: true,
       shown: recordCount(snapshot),
-      ...(response.nextCursor === undefined ? { unknownTotal: true } : {}),
+      ...(rawCount > 0 ? { total: rawCount } : {}),
+      ...(response.nextCursor === undefined && rawCount === 0 ? { unknownTotal: true } : {}),
     };
   }
   return boundDetails(details);
