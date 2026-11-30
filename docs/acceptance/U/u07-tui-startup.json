@@ -1,0 +1,29 @@
+{
+  "capturedAt": "2026-11-30T12:51:55.814Z",
+  "platform": "darwin/arm64",
+  "note": "Full Pi TUI cold start in tmux; a harmless Space/Backspace is sent to trigger the first render.",
+  "off": {
+    "runs": 20,
+    "ready": 20,
+    "medianMs": 547,
+    "p95Ms": 563,
+    "maxMs": 563,
+    "medianRssMiB": 140.86
+  },
+  "on": {
+    "runs": 20,
+    "ready": 20,
+    "medianMs": 550,
+    "p95Ms": 561,
+    "maxMs": 561,
+    "medianRssMiB": 140.98
+  },
+  "incremental": {
+    "p95Ms": -2,
+    "rssMiB": 0.12
+  },
+  "targets": {
+    "startupP95Ms": 50,
+    "rssMiB": 10
+  }
+}
