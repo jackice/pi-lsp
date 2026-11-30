@@ -1,16 +1,15 @@
 {
-  "capturedAt": "2026-11-30T05:59:18Z",
+  "capturedAt": "2026-11-30T06:09:38Z",
   "platform": "Darwin arm64",
   "pi": "1.7.0",
   "tarball": {
-    "sha256": "9c3eb20cf6225263709a471d5e69dd61e0a8685f68405ab68e6c54376b4dd22d",
-    "bytes": 86486
+    "sha256": "949f2ea99143a86df024709c41183943b97be053247ae13331e646857f213c51",
+    "bytes": 89088
   },
   "install": {
-    "list": "User packages: /tmp/pi-lsp-pkg/package (local extracted tarball)"
+    "list": "User packages: /tmp/pi-lsp-pkg2/package (extracted tarball)"
   },
   "live": {
-    "status": "no language servers running",
     "definition": "main.go:7:18"
   },
   "uninstall": {
