@@ -64,6 +64,22 @@ describe("SnapshotPager", () => {
     expect(third.records).toEqual([{ n: 3 }]);
   });
 
+  it("annotates pages with original warnings, freshness and status", () => {
+    const pager = new SnapshotPager();
+    const pagination = pager.create(binding, ["a", "b"], 1);
+    if (pagination === "too_large") throw new Error("unexpected");
+    pager.annotate(pagination.cursor!, {
+      warnings: ["diagnostics are unverified"],
+      freshness: "unverified",
+      status: "partial",
+    });
+    expect(pager.peek(pagination.cursor!)).toMatchObject({
+      warnings: ["diagnostics are unverified"],
+      freshness: "unverified",
+      status: "partial",
+    });
+  });
+
   it("checks external target validity", () => {
     const pager = new SnapshotPager();
     const pagination = pager.create(binding, ["a", "b"], 1);

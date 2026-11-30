@@ -15,6 +15,9 @@ export interface CursorBinding {
   inputPath?: string;
   serverKey?: string;
   targetHashes?: Record<string, string>;
+  warnings?: readonly string[];
+  freshness?: string;
+  status?: string;
 }
 
 export interface SnapshotEntry {
@@ -92,6 +95,12 @@ export class SnapshotPager {
 
   peek(cursor: string): CursorBinding | undefined {
     return this.entries.get(cursor)?.binding;
+  }
+
+  annotate(cursor: string, patch: Partial<Pick<CursorBinding, "warnings" | "freshness" | "status">>): void {
+    const entry = this.entries.get(cursor);
+    if (entry === undefined) return;
+    entry.binding = { ...entry.binding, ...patch };
   }
 
   page(

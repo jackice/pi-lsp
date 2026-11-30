@@ -451,6 +451,13 @@ export class QueryService {
         paginated.status = record.freshness === "pending" ? "pending" : "partial";
         paginated.warnings = [...(paginated.warnings ?? []), `diagnostics are ${record.freshness}`];
       }
+      if (paginated.nextCursor !== undefined) {
+        const annotation: { warnings?: readonly string[]; freshness?: string; status?: string } = {};
+        if (paginated.warnings !== undefined) annotation.warnings = paginated.warnings;
+        annotation.freshness = record.freshness;
+        annotation.status = paginated.status;
+        this.pager.annotate(paginated.nextCursor, annotation);
+      }
       return paginated;
     } catch (caught) {
       return fromProtocolError(caught);
@@ -532,11 +539,20 @@ export class QueryService {
     if (page.status === "denied") return error("denied", "E_DENIED", "cursor belongs to another owner");
     if (page.status === "stale") return error("stale", "E_STALE", "cursor is stale");
     const records = page.records.filter(isQueryItem);
+    const warnings = [...(binding.warnings ?? [])];
+    const freshness = binding.freshness as QueryResponse["freshness"] | undefined;
+    const status = binding.status !== undefined && binding.status !== "ok"
+      ? (binding.status as Status)
+      : page.truncated
+        ? "partial"
+        : "ok";
     return {
-      status: page.truncated ? "partial" : "ok",
+      status,
       content: page.items.length === 0 ? "(no results)" : page.items.join("\n"),
       ...(page.truncated ? { truncated: true } : {}),
       ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
+      ...(warnings.length === 0 ? {} : { warnings }),
+      ...(freshness === undefined ? {} : { freshness }),
       items: records.length > 0 ? records : page.items.map(itemFromLine),
       pageAction: binding.action as QueryAction,
       generation: binding.generation,
@@ -1001,11 +1017,12 @@ function fromManagerError(errorValue: { code: ManagerErrorCode; message: string;
             : errorValue.code === "E_NOT_FOUND"
               ? "unavailable"
               : "error";
+  const safe = sanitize(errorValue.message);
   return {
     status,
-    content: errorValue.message,
+    content: safe,
     code: errorValue.code,
-    message: errorValue.message,
+    message: safe,
     retryable: errorValue.retryable,
     items: [],
   };

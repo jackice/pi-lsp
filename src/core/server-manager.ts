@@ -183,6 +183,7 @@ export class ServerManager {
 
   async acquire(request: AcquireRequest, signal?: AbortSignal): Promise<AcquireResult> {
     if (this.disposed) return { ok: false, error: new ManagerError("E_DISPOSED", "server manager disposed") };
+    this.reclaimDeadOrphans();
     const key = this.serverKey(request);
     if (this.blockOrphan(key)) {
       return { ok: false, error: new ManagerError("E_BUSY", "previous server process group is not reaped") };
@@ -217,6 +218,7 @@ export class ServerManager {
 
   async reload(request: AcquireRequest, signal?: AbortSignal): Promise<AcquireResult> {
     clearResolutionCache();
+    this.reclaimDeadOrphans();
     const key = this.serverKey(request);
     if (this.blockOrphan(key)) {
       return { ok: false, error: new ManagerError("E_BUSY", "previous server process group is not reaped") };
@@ -554,6 +556,7 @@ export class ServerManager {
   }
 
   private async reserveSlot(): Promise<void> {
+    this.reclaimDeadOrphans();
     const max = this.options.maxActive ?? 2;
     for (;;) {
       if (this.reserved < max) {
@@ -669,15 +672,19 @@ export class ServerManager {
     this.orphanByKey.set(status.key, status);
   }
 
+  private reclaimDeadOrphans(): void {
+    for (const [key, orphan] of this.orphanByKey) {
+      if (orphan.pid !== undefined && groupAlive(orphan.pid)) continue;
+      this.orphanByKey.delete(key);
+      const index = this.orphans.indexOf(orphan);
+      if (index !== -1) this.orphans.splice(index, 1);
+      this.reserved = Math.max(0, this.reserved - 1);
+    }
+  }
+
   private blockOrphan(key: string): boolean {
-    const orphan = this.orphanByKey.get(key);
-    if (orphan === undefined) return false;
-    if (orphan.pid !== undefined && groupAlive(orphan.pid)) return true;
-    this.orphanByKey.delete(key);
-    const index = this.orphans.indexOf(orphan);
-    if (index !== -1) this.orphans.splice(index, 1);
-    this.reserved = Math.max(0, this.reserved - 1);
-    return false;
+    this.reclaimDeadOrphans();
+    return this.orphanByKey.has(key);
   }
 
   private async waitForStop(instance: Instance): Promise<boolean> {

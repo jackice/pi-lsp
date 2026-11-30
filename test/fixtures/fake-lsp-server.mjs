@@ -46,7 +46,11 @@ function handle(message) {
     if (process.env.FAKE_CRASH === "1") process.exit(7);
     const respond = () => {
       if (process.env.FAKE_INIT_ERROR === "1") {
-        write({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: "fake init failure" } });
+        write({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32603, message: process.env.FAKE_INIT_ERROR_MESSAGE ?? "fake init failure" },
+        });
         return;
       }
       const base = {

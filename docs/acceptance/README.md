@@ -19,7 +19,7 @@ Status: PARTIAL. SIGKILL cleanup, TUI PTY replay, and real hashline events are n
 ## G1 — mock/unit/protocol
 
 `npm run typecheck && npm run lint && npm run test:unit && npm run test:protocol` passed locally with
-141 tests. See repository CI and the commands in the release report.
+143 tests. See repository CI and the commands in the release report.
 
 ## G2 — real servers
 
@@ -77,6 +77,6 @@ U06/U07 heap and startup proxies are in `U/u06-u07.md`; U08 coexistence/visual c
 Rich UI PTY evidence is in `U/pty-rich-ui.md`: definition card, Ctrl+O, resize to 80×30, error card,
 history replay, and no-pi-ui text fallback in real tmux PTYs.
 
-Registry release: `@jackice/pi-lsp@0.1.3` is published on npm `latest` and verified with
+Registry release: `@jackice/pi-lsp@0.1.5` is published on npm `latest` and verified with
 `pi install npm:@jackice/pi-lsp`, a live Go definition (`main.go:7:18`), PTY rich UI, and `pi remove`. Evidence:
-`G4/registry-install.json` (shasum `1a934379a4dbcd7aa9cc1341e1072048a2856b50`).
+`G4/registry-install.json` (shasum `fce7c4324e0f47eaf354a1161f977d49094c7cdd`).

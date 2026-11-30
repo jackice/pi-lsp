@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.5
+
+- Lint cleanup only (no behavior change).
+
+## 0.1.4
+
+- Sanitize manager-level initialize errors before they reach model content.
+- Preserve diagnostics warnings/freshness across paginated results.
+- Reclaim dead orphan slots for unrelated keys before slot accounting.
+
 ## 0.1.3
 
 - Surface `status`, `truncated`, cursor, and warnings in the model-facing tool text so `page` is

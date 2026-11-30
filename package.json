@@ -1,6 +1,6 @@
 {
   "name": "@jackice/pi-lsp",
-  "version": "0.1.3",
+  "version": "0.1.5",
   "description": "Low-token static semantic queries and file diagnostics for Pi via language servers.",
   "type": "module",
   "license": "MIT",

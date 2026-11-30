@@ -250,6 +250,21 @@ describe("QueryService", () => {
     expect(result.content).toContain("not necessarily clean");
   });
 
+  it("sanitizes manager-level initialize errors", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, {
+      FAKE_INIT_ERROR: "1",
+      FAKE_INIT_ERROR_MESSAGE: "\u001B[31mbad initialize\u001B[0m",
+    });
+    const result = await harness.query.execute(
+      { action: "definition", file: "src/main.ts", line: 1, column: 7 },
+      harness.context,
+    );
+    expect(result.status).toBe("error");
+    expect(result.content).not.toContain("\u001B");
+    expect(result.content).toContain("bad initialize");
+  });
+
   it("refuses reload for a disabled language", async () => {
     const harness = await setup("const value = 1;\n");
     harness.context.config = {
