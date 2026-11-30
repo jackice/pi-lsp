@@ -53,6 +53,6 @@ Token A/B are not yet complete.
 - `pi remove` left Pi working (`agent_end`, exit 0).
 
 Evidence: `G4/clean-install.json` (`@jackice/pi-lsp@0.1.0` tarball SHA-256
-`949f2ea99143a86df024709c41183943b97be053247ae13331e646857f213c51`). This is a local-directory
+`8a7552c52f43e625d37ccc455a809b363796486e9e1e6aec5648d5dec1a1fa87`). This is a local-directory
 install of an extracted npm tarball; registry install, rollback rehearsal, U08 with pi-tool-ui
 1.2.3, and final signing are still NOT_RUN.
