@@ -19,7 +19,7 @@ Status: PARTIAL. SIGKILL cleanup, TUI PTY replay, and real hashline events are n
 ## G1 — mock/unit/protocol
 
 `npm run typecheck && npm run lint && npm run test:unit && npm run test:protocol` passed locally with
-134 tests. See repository CI and the commands in the release report.
+137 tests. See repository CI and the commands in the release report.
 
 ## G2 — real servers
 
