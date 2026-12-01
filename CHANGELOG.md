@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.9
+
+- Honor `--lsp` from argv when the extension flag value is not populated at `session_start`
+  (observed in headless/print mode under a large production extension set).
+
 ## 0.1.8
 
 - Re-check page authorization and disabled languages when serving a cursor.

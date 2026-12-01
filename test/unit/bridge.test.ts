@@ -94,6 +94,19 @@ describe("Pi bridge", () => {
     expect(host.active).toEqual([]);
   });
 
+  it("honors --lsp from argv when getFlag is not populated yet", async () => {
+    const host = mockHost();
+    createLspExtension({ agentDir: "/tmp/none" })(host.pi);
+    process.argv.push("--lsp");
+    try {
+      await emit(host, "session_start", { type: "session_start", reason: "startup" }, context("/tmp"));
+    } finally {
+      process.argv.pop();
+    }
+    expect(host.active).toContain("lsp");
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, context("/tmp"));
+  });
+
   it("enables only on explicit flag and removes its own tool on off", async () => {
     const host = mockHost();
     createLspExtension({ agentDir: "/tmp/none" })(host.pi);

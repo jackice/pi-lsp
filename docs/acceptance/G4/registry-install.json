@@ -1,18 +1,18 @@
 {
-  "capturedAt": "2026-11-30T13:48:31Z",
+  "capturedAt": "2026-12-01T00:48:35Z",
   "platform": "Darwin arm64",
   "pi": "1.7.0",
   "npm": {
     "name": "@jackice/pi-lsp",
-    "version": "0.1.8",
+    "version": "0.1.9",
     "tag": "latest",
-    "shasum": "a6a54dc9418662d23b2b75dcc92b69aa2587f8dc",
-    "integrity": "sha512-ErukVBVtipSCNXBTb15r554GFI5v5DNvsrZ3tu7/jp2lENAA1dVzuxZCEnROPzX8C21d+eYmO7S68H0tliz/JA==",
-    "tarball": "https://registry.npmjs.org/@jackice/pi-lsp/-/pi-lsp-0.1.8.tgz"
+    "shasum": "68606d51ad45a86caf984baea7eb75078309de59",
+    "integrity": "sha512-8XxhMTWJrzJ5bQ6AejqKSqrAR1OGVsGrTbDpNVxb8GEdse4GH8bhKwgUfKG8SVCL2Q3oXq35Q08XMSMptrSUZg==",
+    "tarball": "https://registry.npmjs.org/@jackice/pi-lsp/-/pi-lsp-0.1.9.tgz"
   },
   "install": {
-    "command": "pi install npm:@jackice/pi-lsp@0.1.8",
-    "optionalUi": "npm install --prefix <agent>/npm --no-save @jackice/pi-ui@0.9.1"
+    "command": "pi install npm:@jackice/pi-lsp@0.1.9",
+    "optionalUi": "npm install --prefix <agent>/npm --save --legacy-peer-deps @jackice/pi-ui@0.9.1"
   },
   "live": {
     "definition": "main.go:7:18",

@@ -180,7 +180,8 @@ class Bridge {
     await this.disable("session_shutdown");
     this.compatMode = this.planModeDetected();
     if (this.compatMode) return;
-    const shouldEnable = this.options.enabled === true || (reason === "startup" && this.pi.getFlag("lsp") === true);
+    const flagEnabled = this.pi.getFlag("lsp") === true || process.argv.includes("--lsp");
+    const shouldEnable = this.options.enabled === true || (reason === "startup" && flagEnabled);
     if (shouldEnable) await this.enable(ctx);
   }
 

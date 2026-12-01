@@ -1,0 +1,18 @@
+{
+  "capturedAt": "2026-12-01T00:48:35Z",
+  "agentDir": "/Users/jackice/dev/src/github.com/jackice/dotfiles/pi/.pi/agent",
+  "pi": "1.7.0",
+  "piLsp": "0.1.9",
+  "piUi": "0.9.1",
+  "planMode": "moved to agent/plan-mode.disabled; no longer loaded",
+  "lspConfig": "masonBin + servers.java.javaHome=/opt/homebrew/opt/openjdk",
+  "commands": {
+    "install": "pi install npm:@jackice/pi-lsp@0.1.9",
+    "headless": "pi --offline --lsp --no-session -nc -p 'Use the lsp tool ...' --mode json"
+  },
+  "results": {
+    "headlessToolCall": "lsp",
+    "definition": "main.go:7:18",
+    "tuiRichCard": "╭─ lsp definition … ✓ ╮ / main.go:7:18"
+  }
+}
