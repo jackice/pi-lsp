@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add user-level `enabled` boolean to `lsp.json`. When `true`, every real session start enables the
+  tool without `/lsp on`; project `enabled: false`, Plan Mode, untrusted workspaces and unreclaimed
+  servers still win. Activation does not start a language server.
+
 ## 0.1.9
 
 - Honor `--lsp` from argv when the extension flag value is not populated at `session_start`

@@ -1,7 +1,8 @@
 # Configuration
 
-`pi-lsp` reads two files. Nothing starts a language server until a session explicitly enables the
-tool with `/lsp on`, `--lsp` at startup, or the SDK option.
+`pi-lsp` reads two files. Nothing starts a language server until a session enables the tool with
+`enabled: true` in the user config, `/lsp on`, `--lsp` at startup, or the SDK option. Enabling only
+registers the owner; the first real query starts a server.
 
 ## User configuration
 
@@ -11,6 +12,7 @@ Path: `join(getAgentDir(), "lsp.json")` (normally `~/.pi/agent/lsp.json`; `--age
 ```json
 {
   "version": 1,
+  "enabled": true,
   "masonBin": "/Users/me/.local/share/nvim/mason/bin",
   "systemPathDirs": ["/opt/homebrew/bin"],
   "maxServers": 2,
@@ -37,6 +39,7 @@ Path: `join(getAgentDir(), "lsp.json")` (normally `~/.pi/agent/lsp.json`; `--age
 
 | Key | Meaning |
 |---|---|
+| `enabled` | Literal boolean. `true` enables the tool on every real session start; default/missing/false stays off. Invalid values are ignored with a warning. |
 | `masonBin` | Absolute Mason `bin` directory. Without it, `$XDG_DATA_HOME/nvim/mason/bin` (or `~/.local/share/nvim/mason/bin`) is used. |
 | `systemPathDirs` | Additional authorized executable directories. Entries must be absolute. |
 | `maxServers` | Active server budget per Pi process, 1–5. Default 2. |
@@ -50,6 +53,12 @@ Path: `join(getAgentDir(), "lsp.json")` (normally `~/.pi/agent/lsp.json`; `--age
 
 Unknown keys are reported as configuration warnings and ignored. Invalid config disables only the
 affected LSP features; it does not break Pi or other tools.
+
+Priority: safety gates (Plan Mode, untrusted project, unreclaimed process) and project
+`enabled: false` always win; then the current session's `/lsp on|off`; then SDK `enabled: true` /
+`--lsp`; then user `enabled: true`; default off. `enabled: false` only stops automatic activation —
+`/lsp on` is still allowed. The file is not watched; edits apply to the next real session start or
+reload.
 
 ## Project configuration
 

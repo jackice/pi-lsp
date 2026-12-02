@@ -15,7 +15,7 @@ See [`docs/acceptance/`](docs/acceptance/) for what is and is not yet verified.
 | definition, type definition, implementation, references | completion, semantic highlighting |
 | hover, document/workspace symbols | formatting |
 | file diagnostics with freshness tracking | workspace-wide diagnostics |
-| explicit per-session enablement | rename / code actions / workspace edits |
+| configurable per-session enablement | rename / code actions / workspace edits |
 | Go, Python, Rust, TypeScript/JavaScript, Java | Windows |
 | macOS/Linux | automatic server installation |
 
@@ -29,6 +29,18 @@ No language server starts by default and no schema is sent to the model until th
 The extension never downloads or upgrades servers.
 
 ## Usage
+
+Enable once in `~/.pi/agent/lsp.json`:
+
+```json
+{ "enabled": true }
+```
+
+Every real `session_start` (startup, new, resume, fork) then enables the tool without `/lsp on`.
+Enabling does not start a language server; the first real query (or `warmOnEdit`) does. Project
+`.pi/lsp.json` `enabled: false` still vetoes. A manual `/lsp off` lasts for the current session.
+
+Per session:
 
 ```text
 /lsp on

@@ -63,6 +63,27 @@ describe("parseUserConfig", () => {
     expect(diagnostics[0]?.message).toContain("maxServers");
   });
 
+  it("accepts a literal boolean enabled", () => {
+    expect(parseUserConfig({ enabled: true }, "/tmp/lsp.json").config.enabled).toBe(true);
+    expect(parseUserConfig({ enabled: false }, "/tmp/lsp.json").config.enabled).toBe(false);
+  });
+
+  it("ignores an invalid enabled value and keeps other fields", () => {
+    const { config, diagnostics } = parseUserConfig(
+      { enabled: "true", servers: { go: { command: ["/usr/bin/gopls", "serve"] } } },
+      "/tmp/lsp.json",
+    );
+    expect(config.enabled).toBeUndefined();
+    expect(config.servers?.go?.command).toEqual(["/usr/bin/gopls", "serve"]);
+    expect(diagnostics.map((entry) => entry.message)).toEqual(["enabled must be a boolean"]);
+  });
+
+  it("does not treat a user enabled value as project authorization", () => {
+    const merged = mergeConfig({ enabled: true }, { enabled: true }, "/repo");
+    expect(merged.projectDisabled).toBe(false);
+    expect(mergeConfig({ enabled: true }, { enabled: false }, "/repo").projectDisabled).toBe(true);
+  });
+
   it("requires absolute project authorization keys", () => {
     const { diagnostics } = parseUserConfig({ projects: { relative: {} } }, "/tmp/lsp.json");
     expect(diagnostics[0]?.message).toContain("absolute canonical path");

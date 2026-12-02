@@ -24,6 +24,7 @@ export interface ProjectAuthorization {
 }
 
 export interface UserConfig {
+  enabled?: boolean;
   version?: number;
   masonBin?: string;
   systemPathDirs?: string[];
@@ -57,6 +58,7 @@ export interface LoadedConfig<T> {
 type KeyTable = Readonly<Record<string, true>>;
 
 const USER_KEYS: KeyTable = {
+  enabled: true,
   version: true,
   masonBin: true,
   systemPathDirs: true,
@@ -79,6 +81,7 @@ export function parseUserConfig(value: unknown, path: string): LoadedConfig<User
     return { config, diagnostics, path };
   }
   rejectUnknown(value, USER_KEYS, "user", path, diagnostics);
+  copyBoolean(value, "enabled", config, diagnostics, path, "user");
   copyNumber(value, "version", config, diagnostics, path, "user");
   copyString(value, "masonBin", config, diagnostics, path, "user");
   copyStringArray(value, "systemPathDirs", config, diagnostics, path, "user");

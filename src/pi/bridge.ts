@@ -15,6 +15,8 @@ import {
   mergeConfig,
   type ConfigDiagnostic,
   type EffectiveConfig,
+  type LoadedConfig,
+  type UserConfig,
 } from "../config.js";
 import { canonicalize, displayPath, isInside } from "../core/paths.js";
 import { QueryService, type QueryAction, type QueryContext, type QueryResponse } from "../core/query.js";
@@ -102,6 +104,7 @@ class Bridge {
   private readonly options: LspExtensionOptions;
   private owner: OwnerState | undefined;
   private transition: Promise<void> = Promise.resolve();
+  private epoch = 0;
   private compatMode = false;
   private readonly baselines = new Map<string, Map<string, number>>();
   private unreclaimedPids: number[] = [];
@@ -116,7 +119,7 @@ class Bridge {
       name: LSP_TOOL,
       label: "LSP",
       description:
-        "Read-only language-server queries: definitions, references, hover, symbols, diagnostics, status, reload. Requires explicit /lsp on.",
+        "Read-only language-server queries: definitions, references, hover, symbols, diagnostics, status, reload. Requires LSP to be enabled.",
       parameters: LSP_PARAMETERS,
       exposure: "direct",
       defaultActive: false,
@@ -181,11 +184,16 @@ class Bridge {
     this.compatMode = this.planModeDetected();
     if (this.compatMode) return;
     const flagEnabled = this.pi.getFlag("lsp") === true || process.argv.includes("--lsp");
-    const shouldEnable = this.options.enabled === true || (reason === "startup" && flagEnabled);
-    if (shouldEnable) await this.enable(ctx);
+    const explicit = this.options.enabled === true || (reason === "startup" && flagEnabled);
+    let user: LoadedConfig<UserConfig> | undefined;
+    if (!explicit) {
+      user = await loadUserConfig(this.agentDir());
+      if (user.config.enabled !== true) return;
+    }
+    await this.enable(ctx, user);
   }
 
-  private async enable(ctx: ExtensionContext): Promise<{ ok: boolean; message: string }> {
+  private async enable(ctx: ExtensionContext, user?: LoadedConfig<UserConfig>): Promise<{ ok: boolean; message: string }> {
     let outcome = { ok: false, message: "lsp enable failed" };
     await this.serialize(async () => {
       this.compatMode = this.planModeDetected();
@@ -205,12 +213,17 @@ class Bridge {
         };
         return;
       }
+      const epoch = this.epoch;
       const worktreeRoot = await canonicalize(ctx.cwd);
       if (worktreeRoot === undefined) {
         outcome = { ok: false, message: "lsp cannot resolve the canonical workspace" };
         return;
       }
-      const config = await this.loadConfig(worktreeRoot);
+      const config = await this.loadConfig(worktreeRoot, user);
+      if (epoch !== this.epoch) {
+        outcome = { ok: false, message: "lsp enable superseded by a later lifecycle event" };
+        return;
+      }
       if (config.config.projectDisabled) {
         outcome = { ok: false, message: "lsp is disabled by project configuration" };
         return;
@@ -243,6 +256,7 @@ class Bridge {
   private async disable(reason: string): Promise<{ ok: boolean; message: string }> {
     let outcome = { ok: true, message: "lsp disabled" };
     await this.serialize(async () => {
+      this.epoch += 1;
       const owner = this.owner;
       if (owner === undefined) return;
       owner.enabled = false;
@@ -469,13 +483,16 @@ class Bridge {
     return new ServerManager(managerOptions);
   }
 
-  private async loadConfig(worktreeRoot: string): Promise<{ config: EffectiveConfig; diagnostics: ConfigDiagnostic[] }> {
+  private async loadConfig(
+    worktreeRoot: string,
+    user?: LoadedConfig<UserConfig>,
+  ): Promise<{ config: EffectiveConfig; diagnostics: ConfigDiagnostic[] }> {
     if (this.options.loadConfig !== undefined) return this.options.loadConfig(this.agentDir(), worktreeRoot);
-    const user = await loadUserConfig(this.agentDir());
+    const loadedUser = user ?? (await loadUserConfig(this.agentDir()));
     const project = await loadProjectConfig(worktreeRoot);
     return {
-      config: mergeConfig(user.config, project.config, worktreeRoot),
-      diagnostics: [...user.diagnostics, ...project.diagnostics],
+      config: mergeConfig(loadedUser.config, project.config, worktreeRoot),
+      diagnostics: [...loadedUser.diagnostics, ...project.diagnostics],
     };
   }
 

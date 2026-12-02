@@ -428,6 +428,76 @@ describe("Pi bridge", () => {
     await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
   });
 
+  it("auto-enables from user config on session start", async () => {
+    const root = await workspace();
+    const agentDir = join(root, "agent");
+    await mkdir(agentDir, { recursive: true });
+    await writeFile(join(agentDir, "lsp.json"), JSON.stringify({ enabled: true }));
+    const host = mockHost();
+    createLspExtension({ agentDir })(host.pi);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, context(root));
+    expect(host.active).toContain("lsp");
+    expect(host.tools.get("lsp")?.prepareLoadout?.({} as never)).toBeUndefined();
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, context(root));
+  });
+
+  it("auto-enables on a new session without a startup flag", async () => {
+    const root = await workspace();
+    const agentDir = join(root, "agent");
+    await mkdir(agentDir, { recursive: true });
+    await writeFile(join(agentDir, "lsp.json"), JSON.stringify({ enabled: true }));
+    const host = mockHost();
+    createLspExtension({ agentDir })(host.pi);
+    await emit(host, "session_start", { type: "session_start", reason: "new" }, context(root));
+    expect(host.active).toContain("lsp");
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, context(root));
+  });
+
+  it("keeps user config false disabled but allows an explicit flag", async () => {
+    const root = await workspace();
+    const agentDir = join(root, "agent");
+    await mkdir(agentDir, { recursive: true });
+    await writeFile(join(agentDir, "lsp.json"), JSON.stringify({ enabled: false }));
+    const host = mockHost();
+    createLspExtension({ agentDir })(host.pi);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, context(root));
+    expect(host.active).not.toContain("lsp");
+    host.flags.set("lsp", true);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, context(root));
+    expect(host.active).toContain("lsp");
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, context(root));
+  });
+
+  it("honors the project veto over a user enabled value", async () => {
+    const root = await workspace();
+    const agentDir = join(root, "agent");
+    await mkdir(agentDir, { recursive: true });
+    await mkdir(join(root, ".pi"), { recursive: true });
+    await writeFile(join(agentDir, "lsp.json"), JSON.stringify({ enabled: true }));
+    await writeFile(join(root, ".pi", "lsp.json"), JSON.stringify({ enabled: false }));
+    const host = mockHost();
+    createLspExtension({ agentDir })(host.pi);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, context(root));
+    expect(host.active).not.toContain("lsp");
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, context(root));
+  });
+
+  it("keeps a manual off for the rest of the session", async () => {
+    const root = await workspace();
+    const agentDir = join(root, "agent");
+    await mkdir(agentDir, { recursive: true });
+    await writeFile(join(agentDir, "lsp.json"), JSON.stringify({ enabled: true }));
+    const host = mockHost();
+    createLspExtension({ agentDir })(host.pi);
+    const ctx = context(root);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, ctx);
+    const toggle = host.commands.get("lsp");
+    if (toggle === undefined) throw new Error("missing command");
+    await toggle("off", ctx);
+    expect(host.active).not.toContain("lsp");
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
   it("cleans up on session_shutdown", async () => {
     const host = mockHost();
     createLspExtension({ agentDir: "/tmp/none" })(host.pi);
