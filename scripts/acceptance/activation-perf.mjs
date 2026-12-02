@@ -19,6 +19,7 @@ if (baselineDist === undefined) {
 }
 const evidence = process.env.PI_ACTIVATION_EVIDENCE_DIR ?? (await mkdtemp(join(tmpdir(), "pi-lsp-perf-")));
 await mkdir(evidence, { recursive: true });
+await rm(join(evidence, "runs"), { recursive: true, force: true });
 console.log(`evidence: ${evidence}`);
 
 const workspace = await mkdtemp(join(tmpdir(), "pi-lsp-perf-ws-"));
@@ -70,6 +71,7 @@ async function rssOf(pid) {
 async function measure(arm, index) {
   const capture = join(evidence, `runs/${arm}-${index}.jsonl`);
   await mkdir(join(evidence, "runs"), { recursive: true });
+  await rm(capture, { force: true });
   const args = [
     "--no-extensions",
     "-e",
@@ -182,6 +184,9 @@ const checks = [
     limit: 3 * 1024,
   },
 ];
+const expectedTools = { A: "[]", "A-explicit": '["lsp"]', B: "[]", C: '["lsp"]' };
+const complete =
+  Object.entries(stats).every(([arm, value]) => value.n === 30 && value.toolNames.length === 1 && value.toolNames[0] === expectedTools[arm]);
 const report = {
   capturedAt: new Date().toISOString(),
   platform: process.platform,
@@ -190,10 +195,11 @@ const report = {
   samples,
   stats,
   checks,
-  pass: checks.every((check) => check.actual <= check.limit),
+  complete,
   processCheck: stats.C.maxProcesses === 0,
+  pass: checks.every((check) => check.actual <= check.limit) && complete,
 };
 await writeFile(join(evidence, "perf.json"), `${JSON.stringify(report, null, 2)}\n`);
-console.log(JSON.stringify({ stats, checks, pass: report.pass }, null, 2));
+console.log(JSON.stringify({ stats, checks, complete, pass: report.pass }, null, 2));
 await rm(workspace, { recursive: true, force: true });
 if (!report.pass || !report.processCheck) process.exit(1);

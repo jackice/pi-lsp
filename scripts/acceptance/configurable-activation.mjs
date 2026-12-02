@@ -5,7 +5,7 @@
  * 证据目录：PI_ACTIVATION_EVIDENCE_DIR（缺省创建独立临时目录并打印）。
  */
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,6 +101,7 @@ for (const testCase of cases) {
     PI_LSP_CAPTURE: capture,
     ...(testCase.action === undefined ? {} : { PI_LSP_ACTION: testCase.action }),
   };
+  await rm(capture, { force: true });
   const result = await run(process.env.PI_CLI ?? "pi", args, { cwd: workspace, env });
   await writeFile(join(evidence, `provider/${testCase.name}.log`), result.stderr);
   const rows = (await readFile(capture, "utf8").catch(() => ""))
@@ -112,6 +113,7 @@ for (const testCase of cases) {
   const text = JSON.stringify(rows);
   const problems = [];
   if (result.code !== 0) problems.push(`pi exited ${result.code}`);
+  if (rows[0]?.call !== 0) problems.push("capture was not a fresh run");
   if ((toolNames[0] === "lsp") !== testCase.expectTool) problems.push(`first tools ${JSON.stringify(toolNames)}`);
   if (testCase.expectText !== undefined && !text.includes(testCase.expectText)) problems.push(`missing text ${testCase.expectText}`);
   if (testCase.expectTool && testCase.action !== "definition" && !/lsp enabled|no language servers running/.test(text)) {

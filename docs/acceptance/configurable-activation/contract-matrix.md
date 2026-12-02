@@ -52,19 +52,19 @@
 | L11 查询中 off/shutdown | PASS | 既有取消/清理单测 |
 | L12 回收失败跨 runner | PARTIAL | 单实例 `unreclaimedPids` 行为保留；跨 runner 登记未实现（计划内遗留） |
 | L13 maxServers/Java/idle | PASS | real-servers 5 语言 + 既有单测 |
-| L14 config 读取与 off 交错 | PASS | epoch 守卫 + 单测 |
+| L14 config 读取与 off 交错 | PASS | deferred `loadConfig` + `/lsp off` 单测：epoch 失效，不发布 owner/active |
 | L15 保留其他 active 工具 | PASS | bridge 单测 |
 
 ## 性能
 
-A=基线 0.1.9 关闭，A-explicit=`--lsp`，B=新版关闭，C=新版 `enabled=true`；各 30 次。
+A=基线 0.1.9 关闭，A-explicit=`--lsp`，B=新版关闭，C=新版 `enabled=true`；各 30 次，capture 每次清理。
 
 | 指标 | 结果 |
 |---|---|
-| B 启动 p95 − A | 负值，门禁 `max(10ms, 5%)` PASS |
-| C 启动 p95 − A-explicit | 负值，门禁 `max(20ms, 10%)` PASS |
-| B RSS − A | ≤ 2 MiB PASS |
-| C RSS − A-explicit | ≤ 3 MiB PASS |
+| 启动 p95 | A 406.8ms / A-explicit 370.4ms / B 363.0ms / C 369.5ms |
+| B − A p95 | −43.7ms，门禁 `max(10ms, 5%)` PASS |
+| C − A-explicit p95 | −0.9ms，门禁 `max(20ms, 10%)` PASS |
+| RSS 中位数 | A 206696KB / A-explicit 206744KB / B 206608KB / C 206776KB，增量 ≤ 门禁 PASS |
 | C 额外子进程 | 0 |
 | 工具 schema 字节 | 关闭 2 B / 开启 824 B |
 

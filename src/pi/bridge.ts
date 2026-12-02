@@ -181,6 +181,7 @@ class Bridge {
 
   private async onSessionStart(reason: string, ctx: ExtensionContext): Promise<void> {
     await this.disable("session_shutdown");
+    const sessionEpoch = this.epoch;
     this.compatMode = this.planModeDetected();
     if (this.compatMode) return;
     const flagEnabled = this.pi.getFlag("lsp") === true || process.argv.includes("--lsp");
@@ -190,10 +191,14 @@ class Bridge {
       user = await loadUserConfig(this.agentDir());
       if (user.config.enabled !== true) return;
     }
-    await this.enable(ctx, user);
+    await this.enable(ctx, user, sessionEpoch);
   }
 
-  private async enable(ctx: ExtensionContext, user?: LoadedConfig<UserConfig>): Promise<{ ok: boolean; message: string }> {
+  private async enable(
+    ctx: ExtensionContext,
+    user?: LoadedConfig<UserConfig>,
+    sessionEpoch = this.epoch,
+  ): Promise<{ ok: boolean; message: string }> {
     let outcome = { ok: false, message: "lsp enable failed" };
     await this.serialize(async () => {
       this.compatMode = this.planModeDetected();
@@ -213,14 +218,13 @@ class Bridge {
         };
         return;
       }
-      const epoch = this.epoch;
       const worktreeRoot = await canonicalize(ctx.cwd);
       if (worktreeRoot === undefined) {
         outcome = { ok: false, message: "lsp cannot resolve the canonical workspace" };
         return;
       }
       const config = await this.loadConfig(worktreeRoot, user);
-      if (epoch !== this.epoch) {
+      if (sessionEpoch !== this.epoch) {
         outcome = { ok: false, message: "lsp enable superseded by a later lifecycle event" };
         return;
       }
@@ -254,9 +258,9 @@ class Bridge {
   }
 
   private async disable(reason: string): Promise<{ ok: boolean; message: string }> {
+    this.epoch += 1;
     let outcome = { ok: true, message: "lsp disabled" };
     await this.serialize(async () => {
-      this.epoch += 1;
       const owner = this.owner;
       if (owner === undefined) return;
       owner.enabled = false;

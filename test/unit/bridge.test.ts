@@ -498,6 +498,49 @@ describe("Pi bridge", () => {
     await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
   });
 
+  it("does not publish an owner when off arrives during config loading", async () => {
+    const root = await workspace();
+    const host = mockHost();
+    let release!: () => void;
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    createLspExtension({
+      agentDir: "/tmp/none",
+      enabled: true,
+      loadConfig: async () => {
+        entered();
+        await gate;
+        return {
+          config: {
+            user: {},
+            project: {},
+            projectDisabled: false,
+            server: {},
+            disabledLanguages: new Set(),
+            roots: {},
+          },
+          diagnostics: [],
+        };
+      },
+    })(host.pi);
+    const ctx = context(root);
+    const session = emit(host, "session_start", { type: "session_start", reason: "startup" }, ctx);
+    await started;
+    const toggle = host.commands.get("lsp");
+    if (toggle === undefined) throw new Error("missing command");
+    const off = toggle("off", ctx);
+    release();
+    await session;
+    await off;
+    expect(host.active).not.toContain("lsp");
+    expect(host.setActiveCalls.flat()).not.toContain("lsp");
+  });
+
   it("cleans up on session_shutdown", async () => {
     const host = mockHost();
     createLspExtension({ agentDir: "/tmp/none" })(host.pi);
