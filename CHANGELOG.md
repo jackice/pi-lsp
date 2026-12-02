@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-02)
 
 - Add user-level `enabled` boolean to `lsp.json`. When `true`, every real session start enables the
   tool without `/lsp on`; project `enabled: false`, Plan Mode, untrusted workspaces and unreclaimed
   servers still win. Activation does not start a language server.
+- Fail in-flight activation when `/lsp off` or shutdown supersedes it, and expose the real
+  configurable-activation acceptance matrix.
 
 ## 0.1.9
 
