@@ -22,7 +22,7 @@ See [`docs/acceptance/`](docs/acceptance/) for what is and is not yet verified.
 ## Install
 
 ```sh
-pi install npm:@jackice/pi-lsp
+pi install npm:@jackice/pi-lsp@latest
 ```
 
 No language server starts by default and no schema is sent to the model until the tool is enabled.
