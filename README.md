@@ -104,6 +104,14 @@ npx tsx scripts/acceptance/real-servers.ts
 npx tsx scripts/acceptance/bench.ts
 ```
 
+Configurable activation evidence (real Pi + faux provider):
+
+```sh
+node scripts/acceptance/configurable-activation.mjs
+node scripts/acceptance/configurable-rpc.mjs
+PI_LSP_BASELINE_DIST=/path/to/baseline/dist/index.js node scripts/acceptance/activation-perf.mjs
+```
+
 ## Optional rich UI
 
 The text path is complete. In a TUI with `@jackice/pi-ui` ≥ 0.9.1, results render through

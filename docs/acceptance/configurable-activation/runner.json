@@ -1,0 +1,50 @@
+{
+  "capturedAt": "2026-12-02T10:32:13.172Z",
+  "platform": "darwin",
+  "arch": "arm64",
+  "pi": "pi",
+  "cases": [
+    {
+      "name": "enabled-true",
+      "exit": 0,
+      "toolNames": [
+        "lsp"
+      ],
+      "problems": []
+    },
+    {
+      "name": "enabled-false",
+      "exit": 0,
+      "toolNames": [],
+      "problems": []
+    },
+    {
+      "name": "missing",
+      "exit": 0,
+      "toolNames": [],
+      "problems": []
+    },
+    {
+      "name": "project-veto",
+      "exit": 0,
+      "toolNames": [],
+      "problems": []
+    },
+    {
+      "name": "explicit-flag",
+      "exit": 0,
+      "toolNames": [
+        "lsp"
+      ],
+      "problems": []
+    },
+    {
+      "name": "definition",
+      "exit": 0,
+      "toolNames": [
+        "lsp"
+      ],
+      "problems": []
+    }
+  ]
+}

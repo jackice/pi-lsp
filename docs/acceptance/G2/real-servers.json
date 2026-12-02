@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-11-30T07:43:12.832Z",
+  "capturedAt": "2026-12-02T10:21:23.862Z",
   "platform": "darwin",
   "arch": "arm64",
   "cases": [
@@ -74,7 +74,7 @@
         "items": [],
         "generation": 1
       },
-      "elapsedMs": 122,
+      "elapsedMs": 294,
       "servers": [
         {
           "language": "go",
@@ -172,7 +172,7 @@
         "items": [],
         "generation": 1
       },
-      "elapsedMs": 545,
+      "elapsedMs": 571,
       "servers": [
         {
           "language": "python",
@@ -272,7 +272,7 @@
         "items": [],
         "generation": 1
       },
-      "elapsedMs": 34,
+      "elapsedMs": 51,
       "servers": [
         {
           "language": "rust",
@@ -371,7 +371,7 @@
           "diagnostics are unverified"
         ]
       },
-      "elapsedMs": 402,
+      "elapsedMs": 412,
       "servers": [
         {
           "language": "typescript",
@@ -430,7 +430,7 @@
       },
       "hover": {
         "status": "ok",
-        "content": "String e2e.Main.Greeter.greet()\nSource: *[jdt.ls-java-project](file:///private/var/folders/gy/mgqndl815b70zf9p_4spxjw80000gn/T/pi-lsp-e2e-java-DuklDF/src/main/java/e2e/Main.java#5)*",
+        "content": "String e2e.Main.Greeter.greet()\nSource: *[jdt.ls-java-project](file:///private/var/folders/gy/mgqndl815b70zf9p_4spxjw80000gn/T/pi-lsp-e2e-java-0ogLq0/src/main/java/e2e/Main.java#5)*",
         "items": []
       },
       "symbols": {
@@ -505,7 +505,7 @@
           "diagnostics are unverified"
         ]
       },
-      "elapsedMs": 2332,
+      "elapsedMs": 2707,
       "servers": [
         {
           "language": "java",

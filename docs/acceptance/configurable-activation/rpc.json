@@ -1,0 +1,33 @@
+{
+  "capturedAt": "2026-12-02T10:36:32.766Z",
+  "args": [
+    "--agent-dir",
+    "/private/var/folders/gy/mgqndl815b70zf9p_4spxjw80000gn/T/pi-lsp-rpc-U5D7wu/agent",
+    "--tools",
+    "lsp"
+  ],
+  "disposition": "started",
+  "eventTypes": [
+    "agent_start",
+    "turn_start",
+    "message_start",
+    "message_end",
+    "message_update",
+    "tool_execution_start",
+    "tool_execution_update",
+    "tool_execution_end",
+    "turn_end",
+    "agent_end",
+    "agent_settled"
+  ],
+  "toolCalls": [
+    "lsp"
+  ],
+  "results": [
+    {
+      "toolName": "lsp",
+      "isError": false
+    }
+  ],
+  "ok": true
+}
