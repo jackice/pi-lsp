@@ -77,3 +77,5 @@ A=基线 0.1.9 关闭，A-explicit=`--lsp`，B=新版关闭，C=新版 `enabled=
 - 跨 runner 清理登记（L12）。
 - 同一 Pi 进程 20 次 session 切换的专项样本。
 - 磁盘配置修改热生效（设计上不支持，下一次真实 session 生效）。
+
+独立评审记录与联合结论见 `pi-dap/docs/acceptance/configurable-activation/review-spec.md`、`review-quality.md`、`acceptance.md`。
