@@ -40,7 +40,7 @@ export default function fakeProvider(pi) {
     return tools;
   };
   faux.setResponses(
-    Array.from({ length: 10 }, (_, index) => (context) => {
+    Array.from({ length: 60 }, (_, index) => (context) => {
       const tools = record(context);
       if (index % 2 === 0 && tools.some((tool) => tool.name === "lsp")) {
         const action = process.env.PI_LSP_ACTION ?? "status";

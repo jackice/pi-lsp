@@ -53,21 +53,44 @@ async function waitSettled(timeoutMs = 90_000) {
   settle = undefined;
 }
 await client.start();
-const disposition = await client.prompt("Use the lsp tool with action=status once, then reply DONE.");
-if (disposition === "started") await waitSettled();
+const rounds = Number(process.env.PI_LSP_RPC_ROUNDS ?? "1");
+const steps = [];
+async function promptRound(round) {
+  const mark = events.length;
+  const disposition = await client.prompt("Use the lsp tool with action=status once, then reply DONE.");
+  if (disposition === "started") await waitSettled();
+  const slice = events.slice(mark);
+  steps.push({
+    round,
+    disposition,
+    tools: slice.filter((event) => event.type === "tool_execution_start").map((event) => event.toolName),
+    errors: slice
+      .filter((event) => event.type === "message_end" && event.message?.role === "toolResult")
+      .filter((event) => event.message.isError === true).length,
+  });
+}
+await promptRound(0);
+for (let round = 1; round < rounds; round += 1) {
+  await client.newSession();
+  await promptRound(round);
+}
+await client.stop();
 const toolCalls = events.filter((event) => event.type === "tool_execution_start").map((event) => event.toolName);
 const results = events
   .filter((event) => event.type === "message_end" && event.message?.role === "toolResult")
   .map((event) => ({ toolName: event.message.toolName, isError: event.message.isError }));
-await client.stop();
 const report = {
   capturedAt: new Date().toISOString(),
   args: ["--agent-dir", agentDir, "--tools", "lsp"],
-  disposition,
+  rounds,
+  steps,
   eventTypes: [...new Set(events.map((event) => event.type))],
   toolCalls,
   results,
-  ok: toolCalls.includes("lsp") && results.every((result) => result.isError !== true),
+  ok:
+    toolCalls.includes("lsp") &&
+    results.every((result) => result.isError !== true) &&
+    steps.every((step) => step.tools.includes("lsp") && step.errors === 0),
 };
 await writeFile(join(process.env.PI_ACTIVATION_EVIDENCE_DIR ?? root, "rpc.json"), `${JSON.stringify(report, null, 2)}\n`);
 console.log(JSON.stringify(report));

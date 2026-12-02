@@ -1,12 +1,174 @@
 {
-  "capturedAt": "2026-12-02T10:36:32.766Z",
+  "capturedAt": "2026-12-02T12:14:35.614Z",
   "args": [
     "--agent-dir",
-    "/private/var/folders/gy/mgqndl815b70zf9p_4spxjw80000gn/T/pi-lsp-rpc-U5D7wu/agent",
+    "/private/var/folders/gy/mgqndl815b70zf9p_4spxjw80000gn/T/pi-lsp-rpc-cUIS2Z/agent",
     "--tools",
     "lsp"
   ],
-  "disposition": "started",
+  "rounds": 20,
+  "steps": [
+    {
+      "round": 0,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 1,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 2,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 3,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 4,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 5,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 6,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 7,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 8,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 9,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 10,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 11,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 12,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 13,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 14,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 15,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 16,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 17,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 18,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    },
+    {
+      "round": 19,
+      "disposition": "started",
+      "tools": [
+        "lsp"
+      ],
+      "errors": 0
+    }
+  ],
   "eventTypes": [
     "agent_start",
     "turn_start",
@@ -21,9 +183,104 @@
     "agent_settled"
   ],
   "toolCalls": [
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
+    "lsp",
     "lsp"
   ],
   "results": [
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
+    {
+      "toolName": "lsp",
+      "isError": false
+    },
     {
       "toolName": "lsp",
       "isError": false

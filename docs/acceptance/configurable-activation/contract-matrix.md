@@ -35,9 +35,9 @@
 | C10 运行中改配置 | PASS | TUI：不改文件，off/on/new 行为符合；磁盘改动下次 session 生效为设计契约 |
 | C11 true 后手动 off | PASS | TUI `tui-off.txt`：工具隐藏、无 lsp 调用 |
 | C12 false 后手动 on/off | PASS | TUI `tui-on.txt`；单测 |
-| C13 new/resume/fork | PASS（new） | TUI `tui-new.txt` 重新启用；resume/fork 由既有 session 生命周期回归覆盖 |
-| C14 `/reload`/扩展移除 | PARTIAL | 既有扩展生命周期回归；本次未单列 reload PTY |
-| C15 20 Session 循环 | PARTIAL | 性能 runner 共 140 次独立 Pi 进程；同一 Pi 内 20 次 new 未单列 |
+| C13 new/resume/fork | PASS（new） | TUI `tui-new.txt`；RPC 20 次 `newSession` 均重新启用 |
+| C14 `/reload`/扩展移除 | PASS | `lifecycle/reload-before.txt` / `reload-after.txt`：reload 后 `lsp enabled` |
+| C15 20 Session 循环 | PASS | `PI_LSP_RPC_ROUNDS=20 node scripts/acceptance/configurable-rpc.mjs`：20/20 轮 `lsp` 调用、0 错误，`rpc.json` |
 | C16 旧格式配置 | PASS | 既有 unit/protocol/integration |
 | L01 项目否决 | PASS | runner `project-veto` + 单测 |
 | L02 无请求不读项目配置 | PASS | 代码路径：`onSessionStart` 仅在显式或用户 true 后进入 `enable`；项目读取在 enable 内 |
