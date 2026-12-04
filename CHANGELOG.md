@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Accept `@jackice/pi-ui ^0.10.1` to keep one UI copy in Pi installations.
+
 ## 0.2.0 (2026-12-02)
 
 - Add user-level `enabled` boolean to `lsp.json`. When `true`, every real session start enables the

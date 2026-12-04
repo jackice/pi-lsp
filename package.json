@@ -1,6 +1,6 @@
 {
   "name": "@jackice/pi-lsp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Low-token static semantic queries and file diagnostics for Pi via language servers.",
   "type": "module",
   "license": "MIT",
@@ -41,7 +41,7 @@
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "^1.7.0",
-    "@jackice/pi-ui": "^0.9.1",
+    "@jackice/pi-ui": "^0.10.1",
     "@earendil-works/pi-tui": "^1.7.0",
     "typebox": "*"
   },
