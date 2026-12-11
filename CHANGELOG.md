@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- Widen the optional `@jackice/pi-ui` peer to `>=0.9.1 <0.12.0`: `views/lsp` first shipped in 0.9.1, and the rich view is verified against 0.9.1, 0.10.2 and 0.11.6, so hosts no longer need a pi-lsp release per pi-ui minor.
+
 ## 0.2.2
 
 - Accept `@jackice/pi-ui ^0.11.6` as the optional peer, so hosts that dedupe 0.11.6 no longer trip npm's peer check; the rich LSP view still loads whatever copy the host provides.
