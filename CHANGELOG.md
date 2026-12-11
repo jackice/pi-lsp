@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Accept `@jackice/pi-ui ^0.11.6` as the optional peer, so hosts that dedupe 0.11.6 no longer trip npm's peer check; the rich LSP view still loads whatever copy the host provides.
+
 ## 0.2.1
 
 - Accept `@jackice/pi-ui ^0.10.1` to keep one UI copy in Pi installations.
