@@ -94,6 +94,20 @@ describe("Pi bridge", () => {
     expect(host.active).toEqual([]);
   });
 
+  it("tells the model which actions need a file and that servers start lazily", () => {
+    const host = mockHost();
+    createLspExtension({ agentDir: "/tmp/none", enabled: false })(host.pi);
+    const tool = host.tools.get("lsp");
+    if (tool === undefined) throw new Error("missing tool");
+    expect(tool.description).toContain("first query with a file");
+    const parameters = tool.parameters as { properties?: Record<string, { description?: string }> };
+    const file = parameters.properties?.file?.description ?? "";
+    expect(file).toContain(
+      "Required for definition, type_definition, implementation, references, hover, document_symbols, workspace_symbols, diagnostics, and reload;",
+    );
+    expect(file).toContain("optional for status and page");
+  });
+
   it("honors --lsp from argv when getFlag is not populated yet", async () => {
     const host = mockHost();
     createLspExtension({ agentDir: "/tmp/none" })(host.pi);

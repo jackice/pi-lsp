@@ -47,7 +47,12 @@ export const LSP_PARAMETERS = Type.Object({
     ],
     description: "Read-only semantic query or diagnostics action.",
   }),
-  file: Type.Optional(Type.String({ description: "Workspace-relative file path." })),
+  file: Type.Optional(
+    Type.String({
+      description:
+        "Workspace-relative file path. Required for definition, type_definition, implementation, references, hover, document_symbols, workspace_symbols, diagnostics, and reload; optional for status and page.",
+    }),
+  ),
   line: Type.Optional(Type.Integer({ minimum: 1, description: "1-based line." })),
   column: Type.Optional(Type.Integer({ minimum: 1, description: "1-based Unicode code point column." })),
   query: Type.Optional(Type.String({ description: "Symbol query for workspace_symbols." })),
@@ -119,7 +124,7 @@ class Bridge {
       name: LSP_TOOL,
       label: "LSP",
       description:
-        "Read-only language-server queries: definitions, references, hover, symbols, diagnostics, status, reload. Requires LSP to be enabled.",
+        "Read-only language-server queries: definitions, references, hover, symbols, diagnostics, status, reload. Requires LSP to be enabled; language servers start lazily on the first query with a file.",
       parameters: LSP_PARAMETERS,
       exposure: "direct",
       defaultActive: false,

@@ -443,4 +443,13 @@ describe("QueryService", () => {
       await harness.query.execute({ action: "definition", file: "missing.ts", line: 1, column: 1 }, harness.context),
     ).toMatchObject({ status: "error" });
   });
+
+  it("explains how to start a server when status finds none", async () => {
+    const harness = await setup("const value = 1;\n");
+    const result = await harness.query.execute({ action: "status" }, harness.context);
+    expect(result.status).toBe("ok");
+    expect(result.content).toContain("no language servers running");
+    expect(result.content).toContain("Pass a `file` to a query");
+    expect(harness.manager.status()).toEqual([]);
+  });
 });

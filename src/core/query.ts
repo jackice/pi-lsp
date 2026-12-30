@@ -553,7 +553,15 @@ export class QueryService {
 
   private async status(context: QueryContext): Promise<QueryResponse> {
     const servers = this.manager.status().filter((server) => isInside(server.root, context.worktreeRoot));
-    if (servers.length === 0) return { status: "ok", content: "no language servers running", items: [], servers: [] };
+    if (servers.length === 0) {
+      return {
+        status: "ok",
+        content:
+          "lsp enabled; no language servers running yet. Pass a `file` to a query (for example diagnostics) to start the matching server automatically.",
+        items: [],
+        servers: [],
+      };
+    }
     const lines = servers.map(
       (server) =>
         `${server.language} ${server.state} gen=${server.generation} pid=${server.pid ?? "?"} leases=${server.leaseCount} root=${displayPath(context.worktreeRoot, server.root)}${server.cleanupFailed ? " cleanup_failed" : ""}`,
