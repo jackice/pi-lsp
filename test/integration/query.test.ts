@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeConfig, parseUserConfig } from "../../src/config.js";
 import { toFileUri } from "../../src/core/paths.js";
 import { QueryService, type QueryContext } from "../../src/core/query.js";
@@ -203,6 +203,27 @@ describe("QueryService", () => {
     await writeFile(join(harness.root, "src", "other.ts"), "export const changed = 2;\n");
     const page = await harness.query.execute({ action: "page", cursor, limit: 1 }, harness.context);
     expect(page.status).toBe("stale");
+  });
+
+  it("lets an in-flight query finish when a reload is requested", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, {
+      FAKE_DEFINITION: JSON.stringify([location(harness.file, 0, 6)]),
+      FAKE_REQUEST_DELAY_MS: "300",
+    });
+    const query = harness.query.execute(
+      { action: "definition", file: "src/main.ts", line: 1, column: 7 },
+      harness.context,
+    );
+    await vi.waitFor(() => {
+      expect(harness.manager.status()[0]?.leaseCount).toBe(1);
+    });
+    const reload = harness.query.execute({ action: "reload", file: "src/main.ts" }, harness.context);
+    const [result, reloaded] = await Promise.all([query, reload]);
+    expect(result.status).toBe("ok");
+    expect(result.content).toBe("src/main.ts:1:7");
+    expect(reloaded.status).toBe("ok");
+    expect(harness.manager.status()[0]?.generation).toBe(2);
   });
 
   it("invalidates cursors after a server reload", async () => {

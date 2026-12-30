@@ -129,6 +129,179 @@ describe("ServerManager", () => {
     reloaded.lease.release();
   });
 
+  it("waits for active leases before stopping on reload", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const first = await instance.acquire(request(root));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const oldPid = first.lease.server.pid;
+    let settled = false;
+    const reloaded = instance.reload(request(root));
+    void reloaded.then(() => {
+      settled = true;
+    });
+    await delay(150);
+    expect(settled).toBe(false);
+    expect(alive(oldPid)).toBe(true);
+    first.lease.release();
+    const result = await reloaded;
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.lease.generation).toBe(2);
+    expect(result.lease.server.pid).not.toBe(oldPid);
+    expect(alive(oldPid)).toBe(false);
+    result.lease.release();
+  });
+
+  it("cancels reload while waiting for leases and keeps the server usable", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const first = await instance.acquire(request(root));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const oldPid = first.lease.server.pid;
+    const controller = new AbortController();
+    const reloaded = instance.reload(request(root), controller.signal);
+    await delay(100);
+    controller.abort();
+    await expect(reloaded).resolves.toMatchObject({ ok: false, error: { code: "E_CANCELLED" } });
+    expect(alive(oldPid)).toBe(true);
+    first.lease.release();
+    const next = await instance.acquire(request(root));
+    expect(next.ok).toBe(true);
+    if (!next.ok) return;
+    expect(next.lease.server.pid).toBe(oldPid);
+    expect(next.lease.generation).toBe(1);
+    next.lease.release();
+  });
+
+  it("does not stop a server when reload is already cancelled", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const first = await instance.acquire(request(root));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const oldPid = first.lease.server.pid;
+    first.lease.release();
+    const controller = new AbortController();
+    controller.abort();
+    const result = await instance.reload(request(root), controller.signal);
+    expect(result).toMatchObject({ ok: false, error: { code: "E_CANCELLED" } });
+    expect(alive(oldPid)).toBe(true);
+    expect(instance.status()[0]).toMatchObject({ pid: oldPid, generation: 1, state: "READY" });
+    const next = await instance.acquire(request(root));
+    expect(next.ok).toBe(true);
+    if (!next.ok) return;
+    expect(next.lease.server.pid).toBe(oldPid);
+    next.lease.release();
+  });
+
+  it("repeated reloads leave a single live server", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const first = await instance.acquire(request(root));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    let previousPid = first.lease.server.pid;
+    first.lease.release();
+    for (let round = 0; round < 3; round += 1) {
+      const reloaded = await instance.reload(request(root));
+      expect(reloaded.ok).toBe(true);
+      if (!reloaded.ok) return;
+      expect(alive(previousPid)).toBe(false);
+      expect(instance.status()).toHaveLength(1);
+      previousPid = reloaded.lease.server.pid;
+      reloaded.lease.release();
+    }
+  });
+
+  it("keeps draining while another concurrent reload is waiting", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const first = await instance.acquire(request(root));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const controller = new AbortController();
+    const cancelledReload = instance.reload(request(root), controller.signal);
+    const activeReload = instance.reload(request(root));
+    await delay(50);
+    controller.abort();
+    await expect(cancelledReload).resolves.toMatchObject({ ok: false, error: { code: "E_CANCELLED" } });
+    let borrowedSettled = false;
+    const borrowed = instance.acquire(request(root));
+    void borrowed.then(() => {
+      borrowedSettled = true;
+    });
+    await delay(100);
+    expect(borrowedSettled).toBe(false);
+    first.lease.release();
+    const [reloaded, extra] = await Promise.all([activeReload, borrowed]);
+    expect(reloaded.ok).toBe(true);
+    expect(extra.ok).toBe(true);
+    if (reloaded.ok) reloaded.lease.release();
+    if (extra.ok) extra.lease.release();
+  });
+
+  it("aborts an acquire that is waiting for a draining server", async () => {
+    const root = await tempDir();
+    const instance = manager(root, { reloadDrainTimeoutMs: 2_000 });
+    const first = await instance.acquire(request(root));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const reloading = instance.reload(request(root));
+    await delay(50);
+    const controller = new AbortController();
+    const started = Date.now();
+    const waiting = instance.acquire(request(root), controller.signal);
+    await delay(50);
+    controller.abort();
+    const result = await waiting;
+    expect(result).toMatchObject({ ok: false, error: { code: "E_CANCELLED" } });
+    expect(Date.now() - started).toBeLessThan(500);
+    first.lease.release();
+    const reloaded = await reloading;
+    expect(reloaded.ok).toBe(true);
+    if (reloaded.ok) reloaded.lease.release();
+  });
+
+  it("does not wedge waiting acquires when the server crashes during drain", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const first = await instance.acquire(request(root));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const reloading = instance.reload(request(root));
+    await delay(50);
+    const waiter = instance.acquire(request(root));
+    await delay(50);
+    await expect(first.lease.server.client.request("test/crash", {})).rejects.toBeDefined();
+    first.lease.release();
+    const started = Date.now();
+    const [reloadedResult, waitedResult] = await Promise.all([reloading, waiter]);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(reloadedResult).toMatchObject({ ok: false, error: { code: "E_UNAVAILABLE" } });
+    expect(waitedResult).toMatchObject({ ok: false, error: { code: "E_UNAVAILABLE" } });
+  });
+
+  it("stops a leased server after the reload drain timeout", async () => {
+    const root = await tempDir();
+    const instance = manager(root, { reloadDrainTimeoutMs: 100 });
+    const first = await instance.acquire(request(root));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const oldPid = first.lease.server.pid;
+    const started = Date.now();
+    const result = await instance.reload(request(root));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(Date.now() - started).toBeGreaterThanOrEqual(80);
+    expect(alive(oldPid)).toBe(false);
+    expect(result.lease.generation).toBe(2);
+    first.lease.release();
+    result.lease.release();
+  });
+
   it("disposes all owned processes", async () => {
     const root = await tempDir();
     const instance = manager(root);

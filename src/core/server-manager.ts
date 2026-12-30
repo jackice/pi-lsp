@@ -84,6 +84,7 @@ export interface ManagerOptions {
   javaStartupTimeoutMs?: number;
   idleTimeoutMs?: number;
   idleCheckMs?: number;
+  reloadDrainTimeoutMs?: number;
   env?: NodeJS.ProcessEnv;
   logger?: Logger;
 }
@@ -103,6 +104,8 @@ export interface ServerStatus {
 
 interface Instance extends ServerView {
   state: ServerState;
+  draining: boolean;
+  drainWaiters: number;
   leaseCount: number;
   lastUsedAt: number;
   startedAt: number;
@@ -129,6 +132,7 @@ const DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
 const JAVA_STARTUP_TIMEOUT_MS = 120_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60_000;
 const DEFAULT_IDLE_CHECK_MS = 30_000;
+const DEFAULT_RELOAD_DRAIN_TIMEOUT_MS = 5_000;
 
 const CLIENT_CAPABILITIES = {
   workspace: {
@@ -183,20 +187,29 @@ export class ServerManager {
 
   async acquire(request: AcquireRequest, signal?: AbortSignal): Promise<AcquireResult> {
     if (this.disposed) return { ok: false, error: new ManagerError("E_DISPOSED", "server manager disposed") };
+    if (isAborted(signal)) return { ok: false, error: cancelled() };
     this.reclaimDeadOrphans();
     const key = this.serverKey(request);
     if (this.blockOrphan(key)) {
       return { ok: false, error: new ManagerError("E_BUSY", "previous server process group is not reaped") };
     }
     const existing = this.instances.get(key);
-    if (existing !== undefined && existing.state === "READY") return { ok: true, lease: this.makeLease(existing) };
-    if (existing !== undefined && existing.state === "STOPPING") {
-      const stopped = await this.waitForStop(existing);
-      if (!stopped) {
+    if (existing !== undefined && existing.state === "READY" && !existing.draining) {
+      return { ok: true, lease: this.makeLease(existing) };
+    }
+    if (existing !== undefined && (existing.state === "STOPPING" || existing.draining)) {
+      const waited = await this.waitForStop(existing, signal);
+      if (waited === "cancelled") return { ok: false, error: cancelled() };
+      if (waited === "timeout") {
         return { ok: false, error: new ManagerError("E_BUSY", "previous server generation is still stopping") };
       }
+      if (isAborted(signal)) return { ok: false, error: cancelled() };
       if (this.blockOrphan(key)) {
         return { ok: false, error: new ManagerError("E_BUSY", "previous server process group is not reaped") };
+      }
+      const current = this.instances.get(key);
+      if (current !== undefined && current.state === "READY" && !current.draining) {
+        return { ok: true, lease: this.makeLease(current) };
       }
     }
     const failure = this.failures.get(key);
@@ -223,11 +236,26 @@ export class ServerManager {
     clearResolutionCache();
     this.reclaimDeadOrphans();
     const key = this.serverKey(request);
+    if (isAborted(signal)) {
+      return { ok: false, error: cancelled() };
+    }
     if (this.blockOrphan(key)) {
       return { ok: false, error: new ManagerError("E_BUSY", "previous server process group is not reaped") };
     }
     const existing = this.instances.get(key);
-    if (existing !== undefined) await this.stopInstance(existing, "reload");
+    if (existing !== undefined) {
+      if (existing.state === "READY") {
+        existing.drainWaiters += 1;
+        existing.draining = true;
+        const drained = await this.waitForLeases(existing, signal);
+        if (drained === "cancelled" || isAborted(signal)) {
+          this.releaseDrain(existing);
+          return { ok: false, error: cancelled() };
+        }
+      }
+      await this.stopInstance(existing, "reload");
+      if (isAborted(signal)) return { ok: false, error: cancelled() };
+    }
     return this.acquire(request, signal);
   }
 
@@ -508,6 +536,8 @@ export class ServerManager {
         },
         isAlive: () => instance.state === "READY" && this.instances.get(key) === instance,
         state: "READY",
+        draining: false,
+        drainWaiters: 0,
         leaseCount: 0,
         lastUsedAt: Date.now(),
         startedAt: Date.now(),
@@ -584,8 +614,12 @@ export class ServerManager {
   }
 
   private async stopInstanceNow(instance: Instance, reason: string): Promise<void> {
-    if (instance.state === "STOPPING" || instance.state === "STOPPED") return;
+    if (instance.state === "STOPPING" || instance.state === "STOPPED") {
+      this.clearDraining(instance);
+      return;
+    }
     instance.state = "STOPPING";
+    this.clearDraining(instance);
     this.logger.info(`stopping ${instance.language} server (${reason}) generation ${instance.generation}`);
     for (const hook of instance.beforeStop) {
       await Promise.race([
@@ -629,6 +663,7 @@ export class ServerManager {
   private handleUnexpectedClose(instance: Instance): void {
     if (instance.state !== "READY") return;
     instance.state = "STOPPING";
+    this.clearDraining(instance);
     this.recordFailure(instance.key);
     instance.stopPromise = this.cleanupCrashed(instance);
   }
@@ -690,12 +725,44 @@ export class ServerManager {
     return this.orphanByKey.has(key);
   }
 
-  private async waitForStop(instance: Instance): Promise<boolean> {
-    const deadline = Date.now() + 10_000;
-    while (instance.state === "STOPPING" && Date.now() < deadline) {
+  private async waitForStop(
+    instance: Instance,
+    signal: AbortSignal | undefined,
+  ): Promise<"stopped" | "timeout" | "cancelled"> {
+    const deadline = Date.now() + 30_000;
+    while (instance.state === "STOPPING" || instance.draining) {
+      if (isAborted(signal)) return "cancelled";
+      if (Date.now() >= deadline) return "timeout";
       await delay(25);
     }
-    return instance.state !== "STOPPING";
+    return "stopped";
+  }
+
+  private releaseDrain(instance: Instance): void {
+    instance.drainWaiters = Math.max(0, instance.drainWaiters - 1);
+    if (instance.drainWaiters === 0) instance.draining = false;
+  }
+
+  private clearDraining(instance: Instance): void {
+    instance.draining = false;
+    instance.drainWaiters = 0;
+  }
+
+  private async waitForLeases(
+    instance: Instance,
+    signal: AbortSignal | undefined,
+  ): Promise<"drained" | "timeout" | "cancelled"> {
+    const timeoutMs = this.options.reloadDrainTimeoutMs ?? DEFAULT_RELOAD_DRAIN_TIMEOUT_MS;
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (isAborted(signal)) return "cancelled";
+      if (instance.leaseCount === 0 || instance.state !== "READY") return "drained";
+      if (Date.now() >= deadline) {
+        this.logger.warn(`reload drain timed out with ${instance.leaseCount} active lease(s); forcing stop`);
+        return "timeout";
+      }
+      await delay(25);
+    }
   }
 
   private async evictIdle(idleTimeoutMs: number): Promise<void> {
@@ -735,6 +802,10 @@ function groupAlive(pid: number): boolean {
 
 function cancelled(): ManagerError {
   return new ManagerError("E_CANCELLED", "request cancelled");
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
 }
 
 function isRetryableStartFailure(error: unknown): boolean {

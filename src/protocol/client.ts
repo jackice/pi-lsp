@@ -95,6 +95,9 @@ export class ProtocolClient {
 
   request<R>(method: string, params: unknown, options: RequestOptions = {}): Promise<R> {
     if (this.disposed) return Promise.reject(new ProtocolError("E_DISPOSED", "protocol client disposed"));
+    if (options.signal?.aborted === true) {
+      return Promise.reject(new ProtocolError("E_CANCELLED", `request cancelled: ${method}`));
+    }
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
     const source = new CancellationTokenSource();
     const { promise, resolve, reject } = Promise.withResolvers<R>();
@@ -126,11 +129,6 @@ export class ProtocolClient {
       Math.max(1, timeoutMs),
     );
 
-    if (options.signal?.aborted === true) {
-      finish();
-      source.dispose();
-      return Promise.reject(new ProtocolError("E_CANCELLED", `request cancelled: ${method}`));
-    }
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
     this.connection.sendRequest(method, params, source.token).then(
@@ -150,6 +148,7 @@ export class ProtocolClient {
     return promise.finally(() => source.dispose());
   }
 
+  /** 超时只表示调用方不再等待，不能假定服务端未收到通知。 */
   async notify(method: string, params: unknown, timeoutMs = 2_000): Promise<void> {
     if (this.disposed) throw new ProtocolError("E_DISPOSED", "protocol client disposed");
     const { promise, resolve, reject } = Promise.withResolvers<void>();
@@ -177,7 +176,13 @@ export class ProtocolClient {
     this.closed = true;
     const fatal = new ProtocolError("E_PROTOCOL", `protocol error: ${error.message}`);
     this.rejectPending(fatal);
-    for (const listener of this.fatalListeners) listener(fatal);
+    for (const listener of this.fatalListeners) {
+      try {
+        listener(fatal);
+      } catch {
+        // 单个监听器抛错不能阻断其余监听器与连接释放。
+      }
+    }
     try {
       this.connection.dispose();
     } catch {

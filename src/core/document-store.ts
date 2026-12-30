@@ -55,6 +55,7 @@ export class DocumentStore {
   private readonly highWaterLimit: number;
   private readonly documents = new Map<string, TrackedDocument>();
   private readonly versions = new Map<string, number>();
+  private readonly desynced = new Set<string>();
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly inUse = new Map<string, number>();
   private totalBytes = 0;
@@ -135,7 +136,19 @@ export class DocumentStore {
   }
 
   private async syncLocked(snapshot: FileSnapshot): Promise<SyncResult> {
-    const existing = this.documents.get(snapshot.uri);
+    let existing = this.documents.get(snapshot.uri);
+    if (this.desynced.has(snapshot.uri)) {
+      const closeFailure = await this.sendTextDocument(snapshot.uri, "textDocument/didClose", {
+        textDocument: { uri: snapshot.uri },
+      });
+      if (closeFailure !== undefined) return closeFailure;
+      this.desynced.delete(snapshot.uri);
+      if (existing !== undefined) {
+        this.totalBytes -= existing.bytes;
+        this.documents.delete(snapshot.uri);
+        existing = undefined;
+      }
+    }
     if (existing !== undefined && existing.hash === snapshot.hash && existing.didOpen === this.sync.openClose) {
       existing.lastUsedAt = Date.now();
       return { ok: true, synced: false, version: existing.version, didOpen: existing.didOpen };
@@ -163,19 +176,24 @@ export class DocumentStore {
 
     if (existing === undefined || !existing.didOpen) {
       const version = this.allocateVersion(snapshot.uri);
-      await this.client.notify("textDocument/didOpen", {
+      const failure = await this.sendTextDocument(snapshot.uri, "textDocument/didOpen", {
         textDocument: { uri: snapshot.uri, languageId: languageIdFor(snapshot.path), version, text: snapshot.text },
       });
+      if (failure !== undefined) return failure;
       this.store(snapshot, version, true, existing);
       return { ok: true, synced: true, version, didOpen: true };
     }
 
     if (this.sync.change === "none") {
-      await this.client.notify("textDocument/didClose", { textDocument: { uri: snapshot.uri } });
+      const closeFailure = await this.sendTextDocument(snapshot.uri, "textDocument/didClose", {
+        textDocument: { uri: snapshot.uri },
+      });
+      if (closeFailure !== undefined) return closeFailure;
       const version = this.allocateVersion(snapshot.uri);
-      await this.client.notify("textDocument/didOpen", {
+      const openFailure = await this.sendTextDocument(snapshot.uri, "textDocument/didOpen", {
         textDocument: { uri: snapshot.uri, languageId: languageIdFor(snapshot.path), version, text: snapshot.text },
       });
+      if (openFailure !== undefined) return openFailure;
       this.store(snapshot, version, true, existing);
       return { ok: true, synced: true, version, didOpen: true };
     }
@@ -185,12 +203,28 @@ export class DocumentStore {
       this.sync.change === "incremental"
         ? { range: fullDocumentRange(existing.text), text: snapshot.text }
         : { text: snapshot.text };
-    await this.client.notify("textDocument/didChange", {
+    const failure = await this.sendTextDocument(snapshot.uri, "textDocument/didChange", {
       textDocument: { uri: snapshot.uri, version },
       contentChanges: [change],
     });
+    if (failure !== undefined) return failure;
     this.store(snapshot, version, true, existing);
     return { ok: true, synced: true, version, didOpen: true };
+  }
+
+  private async sendTextDocument(
+    uri: string,
+    method: string,
+    params: unknown,
+  ): Promise<DocumentStoreError | undefined> {
+    try {
+      await this.client.notify(method, params);
+      return undefined;
+    } catch (error) {
+      this.desynced.add(uri);
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, code: "E_PROTOCOL", message: `document sync failed (${method}): ${message}` };
+    }
   }
 
   private allocateVersion(uri: string): number {
@@ -236,7 +270,11 @@ export class DocumentStore {
     const doc = this.documents.get(uri);
     if (doc === undefined) return;
     if (doc.didOpen && this.sync.openClose) {
-      await this.client.notify("textDocument/didClose", { textDocument: { uri } }).catch(() => undefined);
+      try {
+        await this.client.notify("textDocument/didClose", { textDocument: { uri } });
+      } catch {
+        this.desynced.add(uri);
+      }
     }
     this.totalBytes -= doc.bytes;
     this.documents.delete(uri);

@@ -241,7 +241,8 @@ export class QueryService {
     if (!sync.ok) {
       releaseDocument();
       acquired.lease.release();
-      return { ok: false, response: error(sync.code === "E_UNSUPPORTED" ? "unsupported" : "pending", sync.code, sync.message) };
+      const status = sync.code === "E_UNSUPPORTED" ? "unsupported" : sync.code === "E_BUSY" ? "pending" : "error";
+      return { ok: false, response: error(status, sync.code, sync.message) };
     }
     return { ok: true, lease: acquired.lease, stores: acquired.stores, snapshot: snapshot.value, releaseDocument };
   }

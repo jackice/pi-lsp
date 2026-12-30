@@ -21,6 +21,20 @@ interface ClientOptions {
   handlers?: ProtocolHandlers;
 }
 
+function pendingRequestCount(client: ProtocolClient): number {
+  const value: unknown = Reflect.get(client, "pendingRequests");
+  if (!(value instanceof Set)) throw new Error("pendingRequests set is missing");
+  return value.size;
+}
+
+function connectionOf(client: ProtocolClient): { dispose: () => void } {
+  const connection: unknown = Reflect.get(client, "connection");
+  if (connection === null || typeof connection !== "object" || typeof Reflect.get(connection, "dispose") !== "function") {
+    throw new Error("connection.dispose is missing");
+  }
+  return connection as { dispose: () => void };
+}
+
 function connected(options: ClientOptions = {}): Harness {
   const clientToServer = new PassThrough();
   const serverToClient = new PassThrough();
@@ -94,6 +108,48 @@ describe("ProtocolClient", () => {
     controller.abort();
     await expect(promise).rejects.toMatchObject({ code: "E_CANCELLED" });
     h.close();
+  });
+
+  it("keeps other requests running when one concurrent request is cancelled", async () => {
+    const h = connected();
+    h.server.onRequest("test/echo", (params) => params);
+    h.server.onRequest("test/never", () => new Promise(() => undefined));
+    const controller = new AbortController();
+    const cancelled = h.client.request("test/never", {}, { signal: controller.signal, timeoutMs: 5_000 });
+    const other = h.client.request("test/echo", { value: 2 });
+    controller.abort();
+    await expect(cancelled).rejects.toMatchObject({ code: "E_CANCELLED" });
+    await expect(other).resolves.toEqual({ value: 2 });
+    h.close();
+  });
+
+  it("does not retain pending state for an already aborted request", async () => {
+    const h = connected();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      h.client.request("test/echo", {}, { signal: controller.signal, timeoutMs: 5_000 }),
+    ).rejects.toMatchObject({ code: "E_CANCELLED" });
+    expect(pendingRequestCount(h.client)).toBe(0);
+    h.close();
+  });
+
+  it("isolates fatal listener failures and still disposes the connection", async () => {
+    const h = connected();
+    const seen: string[] = [];
+    const disposeSpy = vi.spyOn(connectionOf(h.client), "dispose");
+    h.client.onFatal(() => {
+      seen.push("first");
+      throw new Error("listener failed");
+    });
+    h.client.onFatal(() => {
+      seen.push("second");
+    });
+    h.client.request("test/never", {}, { timeoutMs: 5_000 }).catch(() => undefined);
+    h.toClient.write("Content-Length: 99999999\r\n\r\n");
+    await vi.waitFor(() => expect(seen).toEqual(["first", "second"]));
+    expect(disposeSpy).toHaveBeenCalled();
+    h.server.dispose();
   });
 
   it("answers workspace/configuration through the handler", async () => {
