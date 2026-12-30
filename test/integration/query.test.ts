@@ -56,6 +56,12 @@ function configure(harness: Harness, env: Record<string, string>): void {
   harness.context.config = mergeConfig(user, {}, harness.root);
 }
 
+function storeCount(query: QueryService): number {
+  const value: unknown = Reflect.get(query, "stores");
+  if (!(value instanceof Map)) throw new Error("stores map is missing");
+  return value.size;
+}
+
 function location(file: string, line: number, character: number): unknown {
   return {
     uri: toFileUri(file),
@@ -137,7 +143,7 @@ describe("QueryService", () => {
     expect(servers[0]?.generation).toBe(1);
   });
 
-  it("bounds and paginates 10k references", async () => {
+  it("bounds 10k references without creating an oversized snapshot", async () => {
     const harness = await setup("const value = 1;\n");
     configure(harness, { FAKE_REFERENCE_COUNT: "10000" });
     const first = await harness.query.execute(
@@ -148,17 +154,8 @@ describe("QueryService", () => {
     expect(first.items).toHaveLength(5);
     expect(first.truncated).toBe(true);
     expect(Buffer.byteLength(first.content, "utf8")).toBeLessThanOrEqual(6 * 1024);
-    expect(first.nextCursor).toBeDefined();
-    const cursor = first.nextCursor;
-    if (cursor === undefined) throw new Error("expected cursor");
-    const other = await harness.query.execute(
-      { action: "page", cursor, limit: 5 },
-      { ...harness.context, ownerId: "other-owner" },
-    );
-    expect(other.status).toBe("denied");
-    const page = await harness.query.execute({ action: "page", cursor, limit: 5 }, harness.context);
-    expect(page.status).toBe("partial");
-    expect(page.items).toHaveLength(5);
+    expect(first.nextCursor).toBeUndefined();
+    expect(first.warnings ?? []).toEqual(expect.arrayContaining([expect.stringContaining("too large")]));
   });
 
   it("re-checks page authorization and language disable", async () => {
@@ -244,6 +241,24 @@ describe("QueryService", () => {
     expect(page.status).toBe("stale");
   });
 
+  it("limits concurrent queries per server and recovers after completion", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, {
+      FAKE_DEFINITION: JSON.stringify([location(harness.file, 0, 6)]),
+      FAKE_REQUEST_DELAY_MS: "400",
+    });
+    const query = () =>
+      harness.query.execute({ action: "definition", file: "src/main.ts", line: 1, column: 7 }, harness.context);
+    const results = await Promise.all(Array.from({ length: 5 }, () => query()));
+    const okCount = results.filter((result) => result.status === "ok").length;
+    const busy = results.filter((result) => result.code === "E_BUSY");
+    expect(okCount).toBe(4);
+    expect(busy).toHaveLength(1);
+    expect(busy[0]?.status).toBe("pending");
+    const after = await query();
+    expect(after.status).toBe("ok");
+  });
+
   it("sanitizes server-controlled symbol names", async () => {
     const harness = await setup("const value = 1;\n");
     configure(harness, {
@@ -311,6 +326,53 @@ describe("QueryService", () => {
     expect(result.content).toContain("src/main.ts:1:7 error fake: bad value");
   });
 
+  it("reports invalid pushed diagnostics as an incomplete result", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, {
+      FAKE_PUSH: JSON.stringify([
+        { message: "bad", range: { start: { line: 0, character: 0 }, end: "oops" } },
+      ]),
+    });
+    const result = await harness.query.execute({ action: "diagnostics", file: "src/main.ts" }, harness.context);
+    expect(result.status).toBe("partial");
+    expect(result.truncated).toBe(true);
+    expect(result.freshness).toBe("fresh");
+    expect(result.items).toEqual([]);
+    expect(result.content).not.toContain("no results");
+    expect(result.warnings ?? []).toEqual(expect.arrayContaining([expect.stringContaining("invalid")]));
+  });
+
+  it("marks byte-truncated diagnostics as incomplete", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, {
+      FAKE_PUSH: JSON.stringify([
+        {
+          range: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } },
+          severity: 1,
+          source: "fake",
+          message: "x".repeat(70_000),
+        },
+      ]),
+    });
+    const result = await harness.query.execute({ action: "diagnostics", file: "src/main.ts" }, harness.context);
+    expect(result.status).toBe("partial");
+    expect(result.truncated).toBe(true);
+    expect(result.freshness).toBe("fresh");
+    expect(result.items).toEqual([]);
+    expect(result.content).not.toContain("no results");
+    expect(result.warnings ?? []).toEqual(expect.arrayContaining([expect.stringContaining("truncated")]));
+  });
+
+  it("keeps a valid empty diagnostic set clean", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, { FAKE_PUSH: JSON.stringify([]) });
+    const result = await harness.query.execute({ action: "diagnostics", file: "src/main.ts" }, harness.context);
+    expect(result.status).toBe("ok");
+    expect(result.freshness).toBe("fresh");
+    expect(result.truncated).toBeUndefined();
+    expect(result.items).toEqual([]);
+  });
+
   it("does not report a clean result without a diagnostic record", async () => {
     const harness = await setup("const value = 1;\n");
     configure(harness, {});
@@ -332,6 +394,32 @@ describe("QueryService", () => {
     expect(result.status).toBe("error");
     expect(result.content).not.toContain("\u001B");
     expect(result.content).toContain("bad initialize");
+  });
+
+  it("clears cached stores after the server crashes", async () => {
+    const harness = await setup("const value = 1;\n");
+    configure(harness, { FAKE_DEFINITION: JSON.stringify([location(harness.file, 0, 6)]) });
+    const result = await harness.query.execute(
+      { action: "definition", file: "src/main.ts", line: 1, column: 7 },
+      harness.context,
+    );
+    expect(result.status).toBe("ok");
+    expect(storeCount(harness.query)).toBe(1);
+    const acquired = await harness.manager.acquire({
+      language: "typescript",
+      root: harness.root,
+      worktreeRoot: harness.root,
+      config: harness.context.config,
+      trusted: true,
+    });
+    expect(acquired.ok).toBe(true);
+    if (!acquired.ok) return;
+    await expect(acquired.lease.server.client.request("test/crash", {})).rejects.toBeDefined();
+    acquired.lease.release();
+    await vi.waitFor(() => {
+      expect(harness.manager.status()).toEqual([]);
+      expect(storeCount(harness.query)).toBe(0);
+    });
   });
 
   it("refuses reload for a disabled language", async () => {

@@ -107,11 +107,13 @@ const MAX_LIMIT = 100;
 const HOVER_BYTES = 2048;
 const QUERY_TIMEOUT_MS = 10_000;
 const WORKSPACE_QUERY_TIMEOUT_MS = 30_000;
+const MAX_CONCURRENT_QUERIES_PER_SERVER = 4;
 
 export class QueryService {
   private readonly manager: ServerManager;
   private readonly pager: SnapshotPager;
   private readonly stores = new Map<string, ServerStores>();
+  private readonly activeQueries = new Map<string, number>();
 
   constructor(manager: ServerManager, pager: SnapshotPager = new SnapshotPager()) {
     this.manager = manager;
@@ -133,6 +135,7 @@ export class QueryService {
   dispose(): void {
     this.pager.clear();
     this.stores.clear();
+    this.activeQueries.clear();
   }
 
   private async resolveFile(context: QueryContext, file: string | undefined): Promise<ResolvedFile | QueryResponse> {
@@ -212,39 +215,99 @@ export class QueryService {
         stopListening();
         await documents.closeAll();
         diagnostics.clear();
-        this.stores.delete(lease.key);
+        if (this.stores.get(lease.key) === stores) this.stores.delete(lease.key);
       });
     }
     return { ok: true, lease, stores };
   }
 
+  private beginQuery(key: string): (() => void) | undefined {
+    const active = this.activeQueries.get(key) ?? 0;
+    if (active >= MAX_CONCURRENT_QUERIES_PER_SERVER) return undefined;
+    this.activeQueries.set(key, active + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (this.activeQueries.get(key) ?? 1) - 1;
+      if (next <= 0) this.activeQueries.delete(key);
+      else this.activeQueries.set(key, next);
+    };
+  }
+
   private async prepare(
     file: ResolvedFile,
     context: QueryContext,
+    budgetMs: number,
   ): Promise<
-    | { ok: true; lease: Lease; stores: ServerStores; snapshot: FileSnapshot; releaseDocument: () => void }
+    | {
+        ok: true;
+        lease: Lease;
+        stores: ServerStores;
+        snapshot: FileSnapshot;
+        deadline: number;
+        releaseDocument: () => void;
+      }
     | { ok: false; response: QueryResponse }
   > {
     const acquired = await this.acquire(file, context);
     if (!acquired.ok) return acquired;
+    const releaseQuery = this.beginQuery(acquired.lease.key);
+    if (releaseQuery === undefined) {
+      acquired.lease.release();
+      return {
+        ok: false,
+        response: error("pending", "E_BUSY", "too many concurrent queries for this language server", true),
+      };
+    }
+    const deadline = Date.now() + budgetMs;
+    const rawLease = acquired.lease;
+    const lease: Lease = {
+      key: rawLease.key,
+      generation: rawLease.generation,
+      server: rawLease.server,
+      release: () => {
+        releaseQuery();
+        rawLease.release();
+      },
+    };
     const snapshot = await readSnapshot(file.path, file.uri);
     if (!snapshot.ok) {
-      acquired.lease.release();
+      lease.release();
       return { ok: false, response: error("error", snapshot.code, snapshot.message) };
+    }
+    if (Date.now() >= deadline) {
+      lease.release();
+      return { ok: false, response: error("timeout", "E_TIMEOUT", "query budget exhausted before document sync", true) };
     }
     const releaseDocument = acquired.stores.documents.acquire(file.uri);
     const previous = acquired.stores.documents.current(file.uri);
     if (previous !== undefined && previous.hash !== snapshot.value.hash) {
       acquired.stores.diagnostics.markPending(file.uri);
     }
-    const sync = await acquired.stores.documents.syncSnapshot(snapshot.value);
+    const sync = await acquired.stores.documents.syncSnapshot(snapshot.value, deadline);
     if (!sync.ok) {
       releaseDocument();
-      acquired.lease.release();
+      lease.release();
+      if (Date.now() >= deadline) {
+        return { ok: false, response: error("timeout", "E_TIMEOUT", "query budget exhausted during document sync", true) };
+      }
       const status = sync.code === "E_UNSUPPORTED" ? "unsupported" : sync.code === "E_BUSY" ? "pending" : "error";
       return { ok: false, response: error(status, sync.code, sync.message) };
     }
-    return { ok: true, lease: acquired.lease, stores: acquired.stores, snapshot: snapshot.value, releaseDocument };
+    if (Date.now() >= deadline) {
+      releaseDocument();
+      lease.release();
+      return { ok: false, response: error("timeout", "E_TIMEOUT", "query budget exhausted after document sync", true) };
+    }
+    return {
+      ok: true,
+      lease,
+      stores: acquired.stores,
+      snapshot: snapshot.value,
+      deadline,
+      releaseDocument,
+    };
   }
 
   private async inputStillCurrent(snapshot: FileSnapshot): Promise<boolean> {
@@ -260,9 +323,9 @@ export class QueryService {
     }
     const capability = capabilityFor(input.action, file.language);
     if (capability === undefined) return error("unsupported", "E_ACTION", `unsupported action: ${input.action}`);
-    const prepared = await this.prepare(file, context);
+    const prepared = await this.prepare(file, context, QUERY_TIMEOUT_MS);
     if (!prepared.ok) return prepared.response;
-    const { lease, snapshot, releaseDocument } = prepared;
+    const { lease, snapshot, deadline, releaseDocument } = prepared;
     try {
       if (!hasCapability(lease.server.capabilities, capability)) {
         return error("unsupported", "E_CAPABILITY", `server does not support ${String(capability)}`);
@@ -279,7 +342,7 @@ export class QueryService {
       const method = METHOD_BY_ACTION[input.action];
       if (method === undefined) return error("unsupported", "E_ACTION", `unsupported action: ${input.action}`);
       const result = await lease.server.client.request<unknown>(method, params, {
-        timeoutMs: QUERY_TIMEOUT_MS,
+        timeoutMs: Math.max(1, deadline - Date.now()),
         signal: context.signal,
       });
       if (!lease.server.isAlive()) return error("stale", "E_STALE", "language server generation changed");
@@ -299,9 +362,9 @@ export class QueryService {
     if (input.line === undefined || input.column === undefined) {
       return error("error", "E_POSITION", "line and column are required");
     }
-    const prepared = await this.prepare(file, context);
+    const prepared = await this.prepare(file, context, QUERY_TIMEOUT_MS);
     if (!prepared.ok) return prepared.response;
-    const { lease, snapshot, releaseDocument } = prepared;
+    const { lease, snapshot, deadline, releaseDocument } = prepared;
     try {
       if (!hasCapability(lease.server.capabilities, "hoverProvider")) {
         return error("unsupported", "E_CAPABILITY", "server does not support hover");
@@ -313,7 +376,7 @@ export class QueryService {
       const result = await lease.server.client.request<unknown>(
         "textDocument/hover",
         { textDocument: { uri: file.uri }, position: { line: input.line - 1, character: converted.character } },
-        { timeoutMs: QUERY_TIMEOUT_MS, signal: context.signal },
+        { timeoutMs: Math.max(1, deadline - Date.now()), signal: context.signal },
       );
       if (!lease.server.isAlive()) return error("stale", "E_STALE", "language server generation changed");
       if (!(await this.inputStillCurrent(snapshot))) return error("stale", "E_STALE", "input file changed during the request");
@@ -337,9 +400,9 @@ export class QueryService {
   private async documentSymbols(input: QueryInput, context: QueryContext, limit: number): Promise<QueryResponse> {
     const file = await this.resolveFile(context, input.file);
     if ("status" in file) return file;
-    const prepared = await this.prepare(file, context);
+    const prepared = await this.prepare(file, context, QUERY_TIMEOUT_MS);
     if (!prepared.ok) return prepared.response;
-    const { lease, snapshot, releaseDocument } = prepared;
+    const { lease, snapshot, deadline, releaseDocument } = prepared;
     try {
       if (!hasCapability(lease.server.capabilities, "documentSymbolProvider")) {
         return error("unsupported", "E_CAPABILITY", "server does not support document symbols");
@@ -347,7 +410,7 @@ export class QueryService {
       const result = await lease.server.client.request<unknown>(
         "textDocument/documentSymbol",
         { textDocument: { uri: file.uri } },
-        { timeoutMs: QUERY_TIMEOUT_MS, signal: context.signal },
+        { timeoutMs: Math.max(1, deadline - Date.now()), signal: context.signal },
       );
       if (!lease.server.isAlive()) return error("stale", "E_STALE", "language server generation changed");
       if (!(await this.inputStillCurrent(snapshot))) return error("stale", "E_STALE", "input file changed during the request");
@@ -367,9 +430,9 @@ export class QueryService {
     if (query === undefined || query.length === 0) return error("error", "E_QUERY", "query is required");
     const file = await this.resolveFile(context, input.file);
     if ("status" in file) return file;
-    const prepared = await this.prepare(file, context);
+    const prepared = await this.prepare(file, context, WORKSPACE_QUERY_TIMEOUT_MS);
     if (!prepared.ok) return prepared.response;
-    const { lease, snapshot, releaseDocument } = prepared;
+    const { lease, snapshot, deadline, releaseDocument } = prepared;
     try {
       if (!hasCapability(lease.server.capabilities, "workspaceSymbolProvider")) {
         return error("unsupported", "E_CAPABILITY", "server does not support workspace symbols");
@@ -377,7 +440,7 @@ export class QueryService {
       const result = await lease.server.client.request<unknown>(
         "workspace/symbol",
         { query },
-        { timeoutMs: WORKSPACE_QUERY_TIMEOUT_MS, signal: context.signal },
+        { timeoutMs: Math.max(1, deadline - Date.now()), signal: context.signal },
       );
       if (!lease.server.isAlive()) return error("stale", "E_STALE", "language server generation changed");
       if (!(await this.inputStillCurrent(snapshot))) return error("stale", "E_STALE", "input file changed during the request");
@@ -395,9 +458,9 @@ export class QueryService {
   private async diagnostics(input: QueryInput, context: QueryContext, limit: number): Promise<QueryResponse> {
     const file = await this.resolveFile(context, input.file);
     if ("status" in file) return file;
-    const prepared = await this.prepare(file, context);
+    const prepared = await this.prepare(file, context, QUERY_TIMEOUT_MS);
     if (!prepared.ok) return prepared.response;
-    const { lease, stores, snapshot, releaseDocument } = prepared;
+    const { lease, stores, snapshot, deadline, releaseDocument } = prepared;
     try {
       const current = stores.documents.current(file.uri);
       let record: DiagnosticRecord | undefined;
@@ -406,7 +469,7 @@ export class QueryService {
           uri: file.uri,
           version: current.version,
           hash: current.hash,
-          timeoutMs: QUERY_TIMEOUT_MS,
+          timeoutMs: Math.max(1, deadline - Date.now()),
           signal: context.signal,
         });
         if (!pulled.ok) {
@@ -420,7 +483,11 @@ export class QueryService {
       } else {
         record = stores.diagnostics.get(file.uri);
         if (record === undefined) {
-          record = await stores.diagnostics.waitForRecord(file.uri, 2_000, context.signal);
+          record = await stores.diagnostics.waitForRecord(
+            file.uri,
+            Math.min(2_000, Math.max(0, deadline - Date.now())),
+            context.signal,
+          );
         }
       }
       const currentNow = stores.documents.current(file.uri);
@@ -428,7 +495,11 @@ export class QueryService {
         stores.diagnostics.invalidate(file.uri);
         record = undefined;
         if (!stores.diagnostics.supportsPull) {
-          record = await stores.diagnostics.waitForRecord(file.uri, 2_000, context.signal);
+          record = await stores.diagnostics.waitForRecord(
+            file.uri,
+            Math.min(2_000, Math.max(0, deadline - Date.now())),
+            context.signal,
+          );
         }
       }
       if (record === undefined) {
@@ -446,17 +517,29 @@ export class QueryService {
       }));
       const targetHashes = await this.collectTargetHashes(items, context);
       const paginated = this.paginate(items, file, context, lease, limit, "diagnostics", snapshot.hash, targetHashes, record.freshness);
+      const incomplete = record.truncated || record.invalid > 0;
       if (record.truncated) paginated.warnings = [...(paginated.warnings ?? []), `diagnostics truncated (${record.dropped} dropped)`];
+      if (record.invalid > 0) {
+        paginated.warnings = [...(paginated.warnings ?? []), `diagnostics ignored ${record.invalid} invalid entries`];
+      }
+      if (incomplete) {
+        paginated.truncated = true;
+        if (paginated.status === "ok") paginated.status = "partial";
+        if (paginated.items !== undefined && paginated.items.length === 0) {
+          paginated.content = "diagnostics: incomplete result (not necessarily clean)";
+        }
+      }
       paginated.generation = lease.generation;
       if (record.freshness !== "fresh") {
         paginated.status = record.freshness === "pending" ? "pending" : "partial";
         paginated.warnings = [...(paginated.warnings ?? []), `diagnostics are ${record.freshness}`];
       }
       if (paginated.nextCursor !== undefined) {
-        const annotation: { warnings?: readonly string[]; freshness?: string; status?: string } = {};
+        const annotation: { warnings?: readonly string[]; freshness?: string; status?: string; truncated?: boolean } = {};
         if (paginated.warnings !== undefined) annotation.warnings = paginated.warnings;
         annotation.freshness = record.freshness;
         annotation.status = paginated.status;
+        if (incomplete) annotation.truncated = true;
         this.pager.annotate(paginated.nextCursor, annotation);
       }
       return paginated;
@@ -628,6 +711,7 @@ export class QueryService {
     }
     const needsPage = selected.length < lines.length;
     let nextCursor: string | undefined;
+    let pageTooLarge = false;
     if (needsPage) {
       const pagination = this.pager.create(
         {
@@ -646,6 +730,7 @@ export class QueryService {
         items,
       );
       if (pagination !== "too_large") nextCursor = pagination.cursor;
+      else pageTooLarge = true;
     }
     const shownItems = items.slice(0, selected.length);
     return {
@@ -654,6 +739,7 @@ export class QueryService {
       ...(needsPage ? { truncated: true } : {}),
       ...(nextCursor === undefined ? {} : { nextCursor }),
       ...(freshness === undefined ? {} : { freshness }),
+      ...(pageTooLarge ? { warnings: ["result too large to page; showing the first page only"] } : {}),
       items: shownItems,
     };
   }

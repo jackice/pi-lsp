@@ -29,6 +29,7 @@ export interface DiagnosticRecord {
   receivedAt: number;
   truncated: boolean;
   dropped: number;
+  invalid: number;
   bytes: number;
 }
 
@@ -194,13 +195,13 @@ export class DiagnosticStore {
       if (version < tracked.version) return { accepted: false, reason: "stale version" };
       if (version > tracked.version) return { accepted: false, reason: "future version" };
     }
-    const parsed = params.diagnostics.filter(isDiagnostic);
+    const parsed = parseDiagnostics(params.diagnostics);
     const freshness: Freshness = typeof version === "number" && version === tracked.version ? "fresh" : "unverified";
     const existing = this.records.get(params.uri);
     if (freshness === "unverified" && existing?.freshness === "fresh") {
       return { accepted: false, reason: "unverified result does not overwrite fresh" };
     }
-    this.store(params.uri, parsed, freshness, "push", undefined, tracked.version, tracked.hash);
+    this.store(params.uri, parsed.valid, freshness, "push", undefined, tracked.version, tracked.hash, parsed.invalid);
     return { accepted: true, freshness };
   }
 
@@ -269,8 +270,8 @@ export class DiagnosticStore {
   }
 
   private commitPull(request: PullRequest, items: unknown[], resultId: string | undefined): PullOutcome {
-    const parsed = items.filter(isDiagnostic);
-    this.store(request.uri, parsed, "fresh", "pull", resultId, request.version, request.hash);
+    const parsed = parseDiagnostics(items);
+    this.store(request.uri, parsed.valid, "fresh", "pull", resultId, request.version, request.hash, parsed.invalid);
     if (resultId !== undefined) {
       this.resultIds.set(request.uri, { resultId, uri: request.uri, version: request.version, hash: request.hash });
     } else {
@@ -289,6 +290,7 @@ export class DiagnosticStore {
     resultId: string | undefined,
     version: number,
     hash: string,
+    invalid = 0,
   ): void {
     const previous = this.records.get(uri);
     if (previous !== undefined) this.totalBytes -= previous.bytes;
@@ -306,6 +308,7 @@ export class DiagnosticStore {
       receivedAt: this.now(),
       truncated: limited.truncated,
       dropped: limited.dropped,
+      invalid,
       bytes,
     });
     this.totalBytes += bytes;
@@ -349,6 +352,16 @@ function limitDiagnostics(diagnostics: LspDiagnostic[], limits: DiagnosticLimits
     truncated: result.length < diagnostics.length,
     dropped: diagnostics.length - result.length,
   };
+}
+
+function parseDiagnostics(items: unknown[]): { valid: LspDiagnostic[]; invalid: number } {
+  const valid: LspDiagnostic[] = [];
+  let invalid = 0;
+  for (const item of items) {
+    if (isDiagnostic(item)) valid.push(item);
+    else invalid += 1;
+  }
+  return { valid, invalid };
 }
 
 export function isDiagnostic(value: unknown): value is LspDiagnostic {

@@ -142,6 +142,23 @@ describe("DiagnosticStore push", () => {
     expect(record).toMatchObject({ truncated: true, dropped: 1 });
   });
 
+  it("counts invalid diagnostic entries instead of dropping them silently", () => {
+    const { client: fake } = client([]);
+    const diagnostics = store(fake);
+    const outcome = diagnostics.acceptPush({
+      uri: "file:///a.ts",
+      version: 2,
+      diagnostics: [
+        diagnostic,
+        { message: "bad", range: { start: { line: 0, character: 0 }, end: "oops" } },
+        "nope",
+      ],
+    });
+    expect(outcome).toEqual({ accepted: true, freshness: "fresh" });
+    expect(diagnostics.get("file:///a.ts")?.diagnostics).toHaveLength(1);
+    expect(diagnostics.get("file:///a.ts")).toMatchObject({ invalid: 2, truncated: false });
+  });
+
   it("marks pending and invalidates", () => {
     const { client: fake } = client([]);
     const diagnostics = store(fake);
@@ -154,6 +171,16 @@ describe("DiagnosticStore push", () => {
 });
 
 describe("DiagnosticStore pull", () => {
+  it("counts invalid entries from pull results", async () => {
+    const { client: fake } = client([
+      { kind: "full", items: [diagnostic, { message: "broken", range: { start: { line: 0, character: 0 }, end: 1 } }], resultId: "r1" },
+    ]);
+    const diagnostics = store(fake, { diagnosticProvider: { identifier: "ts" } });
+    const result = await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    expect(result.ok).toBe(true);
+    expect(diagnostics.get("file:///a.ts")).toMatchObject({ invalid: 1 });
+  });
+
   it("reuses resultId only for the same version and hash", async () => {
     const { client: fake, calls } = client([
       { kind: "full", items: [diagnostic], resultId: "r1" },

@@ -3,7 +3,7 @@ import type { FileSnapshot } from "./document-io.js";
 import { fullDocumentRange, normalizeSync, type SyncCapability } from "./sync.js";
 
 export interface NotifyClient {
-  notify(method: string, params: unknown): Promise<void>;
+  notify(method: string, params: unknown, timeoutMs?: number): Promise<void>;
 }
 
 export interface DocumentStoreOptions {
@@ -90,8 +90,8 @@ export class DocumentStore {
     };
   }
 
-  async syncSnapshot(snapshot: FileSnapshot): Promise<SyncResult> {
-    return this.enqueue(() => this.syncLocked(snapshot));
+  async syncSnapshot(snapshot: FileSnapshot, deadline?: number): Promise<SyncResult> {
+    return this.enqueue(() => this.syncLocked(snapshot, deadline));
   }
 
   async close(uri: string): Promise<void> {
@@ -123,12 +123,15 @@ export class DocumentStore {
     return run;
   }
 
-  private async syncLocked(snapshot: FileSnapshot): Promise<SyncResult> {
+  private async syncLocked(snapshot: FileSnapshot, deadline?: number): Promise<SyncResult> {
     let existing = this.documents.get(snapshot.uri);
     if (this.desynced.has(snapshot.uri)) {
-      const closeFailure = await this.sendTextDocument(snapshot.uri, "textDocument/didClose", {
-        textDocument: { uri: snapshot.uri },
-      });
+      const closeFailure = await this.sendTextDocument(
+        snapshot.uri,
+        "textDocument/didClose",
+        { textDocument: { uri: snapshot.uri } },
+        deadline,
+      );
       if (closeFailure !== undefined) return closeFailure;
       this.desynced.delete(snapshot.uri);
       if (existing !== undefined) {
@@ -150,6 +153,7 @@ export class DocumentStore {
       existing?.bytes ?? 0,
       existing === undefined,
       snapshot.uri,
+      deadline,
     );
     if (!capacity.ok) return capacity;
 
@@ -168,32 +172,47 @@ export class DocumentStore {
 
     if (existing === undefined || !existing.didOpen) {
       const version = this.allocateVersion(snapshot.uri);
-      const failure = await this.sendTextDocument(snapshot.uri, "textDocument/didOpen", {
-        textDocument: { uri: snapshot.uri, languageId: languageIdFor(snapshot.path), version, text: snapshot.text },
-      });
+      const failure = await this.sendTextDocument(
+        snapshot.uri,
+        "textDocument/didOpen",
+        {
+          textDocument: { uri: snapshot.uri, languageId: languageIdFor(snapshot.path), version, text: snapshot.text },
+        },
+        deadline,
+      );
       if (failure !== undefined) {
         // 未确认送达的 didOpen 仍可能已在服务端打开，保留容量占用。
         this.store(snapshot, version, true, existing);
         return failure;
       }
       this.store(snapshot, version, true, existing);
+      this.desynced.delete(snapshot.uri);
       return { ok: true, synced: true, version, didOpen: true };
     }
 
     if (this.sync.change === "none") {
-      const closeFailure = await this.sendTextDocument(snapshot.uri, "textDocument/didClose", {
-        textDocument: { uri: snapshot.uri },
-      });
+      const closeFailure = await this.sendTextDocument(
+        snapshot.uri,
+        "textDocument/didClose",
+        { textDocument: { uri: snapshot.uri } },
+        deadline,
+      );
       if (closeFailure !== undefined) return closeFailure;
       const version = this.allocateVersion(snapshot.uri);
-      const openFailure = await this.sendTextDocument(snapshot.uri, "textDocument/didOpen", {
-        textDocument: { uri: snapshot.uri, languageId: languageIdFor(snapshot.path), version, text: snapshot.text },
-      });
+      const openFailure = await this.sendTextDocument(
+        snapshot.uri,
+        "textDocument/didOpen",
+        {
+          textDocument: { uri: snapshot.uri, languageId: languageIdFor(snapshot.path), version, text: snapshot.text },
+        },
+        deadline,
+      );
       if (openFailure !== undefined) {
         this.store(snapshot, version, true, existing);
         return openFailure;
       }
       this.store(snapshot, version, true, existing);
+      this.desynced.delete(snapshot.uri);
       return { ok: true, synced: true, version, didOpen: true };
     }
 
@@ -202,12 +221,22 @@ export class DocumentStore {
       this.sync.change === "incremental"
         ? { range: fullDocumentRange(existing.text), text: snapshot.text }
         : { text: snapshot.text };
-    const failure = await this.sendTextDocument(snapshot.uri, "textDocument/didChange", {
-      textDocument: { uri: snapshot.uri, version },
-      contentChanges: [change],
-    });
-    if (failure !== undefined) return failure;
+    const failure = await this.sendTextDocument(
+      snapshot.uri,
+      "textDocument/didChange",
+      {
+        textDocument: { uri: snapshot.uri, version },
+        contentChanges: [change],
+      },
+      deadline,
+    );
+    if (failure !== undefined) {
+      // 服务端可能已应用新内容，按新旧内容的最大字节保留容量预留。
+      this.reserveBytes(snapshot.uri, Math.max(existing.bytes, incomingBytes));
+      return failure;
+    }
     this.store(snapshot, version, true, existing);
+    this.desynced.delete(snapshot.uri);
     return { ok: true, synced: true, version, didOpen: true };
   }
 
@@ -215,9 +244,15 @@ export class DocumentStore {
     uri: string,
     method: string,
     params: unknown,
+    deadline?: number,
   ): Promise<DocumentStoreError | undefined> {
+    const timeoutMs = deadline === undefined ? undefined : deadline - Date.now();
+    if (timeoutMs !== undefined && timeoutMs <= 0) {
+      this.desynced.add(uri);
+      return { ok: false, code: "E_PROTOCOL", message: `document sync timed out (${method})` };
+    }
     try {
-      await this.client.notify(method, params);
+      await this.client.notify(method, params, timeoutMs);
       return undefined;
     } catch (error) {
       this.desynced.add(uri);
@@ -229,6 +264,13 @@ export class DocumentStore {
     const next = (this.versions.get(uri) ?? 0) + 1;
     this.versions.set(uri, next);
     return next;
+  }
+
+  private reserveBytes(uri: string, bytes: number): void {
+    const doc = this.documents.get(uri);
+    if (doc === undefined || doc.bytes >= bytes) return;
+    this.totalBytes += bytes - doc.bytes;
+    this.documents.set(uri, { ...doc, bytes });
   }
 
   private store(snapshot: FileSnapshot, version: number, didOpen: boolean, previous: TrackedDocument | undefined): void {
@@ -252,6 +294,7 @@ export class DocumentStore {
     replacingBytes: number,
     addsDocument: boolean,
     targetUri: string,
+    deadline?: number,
   ): Promise<{ ok: true } | DocumentStoreError> {
     if (incomingBytes > this.maxBytes) {
       return { ok: false, code: "E_BUSY", message: "document exceeds the per-server byte budget" };
@@ -266,26 +309,34 @@ export class DocumentStore {
       if (victim === undefined) {
         return { ok: false, code: "E_BUSY", message: "no evictable document" };
       }
-      const failure = await this.closeLocked(victim.uri, true);
+      const failure = await this.closeLocked(victim.uri, true, deadline);
       if (failure !== undefined) return failure;
     }
     return { ok: true };
   }
 
-  private async closeLocked(uri: string, strict = false): Promise<DocumentStoreError | undefined> {
+  private async closeLocked(
+    uri: string,
+    strict = false,
+    deadline?: number,
+  ): Promise<DocumentStoreError | undefined> {
     const doc = this.documents.get(uri);
     if (doc === undefined) return undefined;
     if (doc.didOpen && this.sync.openClose) {
-      try {
-        await this.client.notify("textDocument/didClose", { textDocument: { uri } });
-      } catch (error) {
-        this.desynced.add(uri);
+      const failure = await this.sendTextDocument(
+        uri,
+        "textDocument/didClose",
+        { textDocument: { uri } },
+        deadline,
+      );
+      if (failure !== undefined) {
         // didClose 失败时远端文档可能仍打开，保留记录与容量占用，等待下次重试。
-        return strict ? documentSyncFailure("textDocument/didClose", error) : undefined;
+        return strict ? failure : undefined;
       }
     }
     this.totalBytes -= doc.bytes;
     this.documents.delete(uri);
+    this.desynced.delete(uri);
     return undefined;
   }
 }

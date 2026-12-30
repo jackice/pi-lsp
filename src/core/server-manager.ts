@@ -637,12 +637,7 @@ export class ServerManager {
     instance.state = "STOPPING";
     this.clearDraining(instance);
     this.logger.info(`stopping ${instance.language} server (${reason}) generation ${instance.generation}`);
-    for (const hook of instance.beforeStop) {
-      await Promise.race([
-        Promise.resolve(hook()).catch(() => undefined),
-        delay(2_000).then(() => undefined),
-      ]);
-    }
+    await this.runStopHooks(instance);
     await this.tryGracefulShutdown(instance);
     const terminated = await terminateProcessGroup(instance.process).catch(() => ({ clean: false, forced: true }));
     instance.client.dispose();
@@ -670,6 +665,15 @@ export class ServerManager {
     }
   }
 
+  private async runStopHooks(instance: Instance): Promise<void> {
+    for (const hook of instance.beforeStop) {
+      await Promise.race([
+        Promise.resolve(hook()).catch(() => undefined),
+        delay(2_000).then(() => undefined),
+      ]);
+    }
+  }
+
   private async tryGracefulShutdown(instance: Instance): Promise<void> {
     await instance.client.request("shutdown", null, { timeoutMs: 2_000 }).catch(() => undefined);
     await instance.client.notify("exit", null).catch(() => undefined);
@@ -685,6 +689,7 @@ export class ServerManager {
   }
 
   private async cleanupCrashed(instance: Instance): Promise<void> {
+    await this.runStopHooks(instance);
     const terminated = await terminateProcessGroup(instance.process).catch(() => ({ clean: false, forced: true }));
     instance.client.dispose();
     instance.state = "STOPPED";

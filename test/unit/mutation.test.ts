@@ -106,4 +106,64 @@ describe("MutationBatcher", () => {
     batcher.dispose();
     await expect(promise).resolves.toBeUndefined();
   });
+
+  it("keeps at most one active inspector and merges later batches", async () => {
+    vi.useFakeTimers();
+    let active = 0;
+    let maxActive = 0;
+    const gates: Array<PromiseWithResolvers<void>> = [];
+    const batcher = new MutationBatcher(
+      async (paths) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        const gate = Promise.withResolvers<void>();
+        gates.push(gate);
+        await gate.promise;
+        active -= 1;
+        return paths.join(",");
+      },
+      { debounceMs: 10, deadlineMs: 10_000 },
+    );
+    const first = batcher.register(["a.ts"]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(gates).toHaveLength(1);
+    expect(active).toBe(1);
+    const second = batcher.register(["b.ts"]);
+    expect(second).toBeDefined();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(gates).toHaveLength(1);
+    expect(maxActive).toBe(1);
+    gates[0]?.resolve();
+    await expect(first).resolves.toBe("a.ts");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gates).toHaveLength(2);
+    gates[1]?.resolve();
+    await expect(second).resolves.toBe("b.ts");
+    expect(maxActive).toBe(1);
+  });
+
+  it("aborts the active inspector and resolves waiters on dispose", async () => {
+    vi.useFakeTimers();
+    let aborted = false;
+    const forever = Promise.withResolvers<void>();
+    const batcher = new MutationBatcher(
+      async (_paths, signal) => {
+        signal.addEventListener("abort", () => {
+          aborted = true;
+        });
+        await forever.promise;
+        return "never";
+      },
+      { debounceMs: 10, deadlineMs: 10_000 },
+    );
+    const first = batcher.register(["a.ts"]);
+    await vi.advanceTimersByTimeAsync(10);
+    const second = batcher.register(["b.ts"]);
+    batcher.dispose();
+    expect(aborted).toBe(true);
+    await expect(first).resolves.toBeUndefined();
+    if (second !== undefined) await expect(second).resolves.toBeUndefined();
+    expect(batcher.register(["c.ts"])).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(20);
+  });
 });

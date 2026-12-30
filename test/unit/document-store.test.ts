@@ -463,6 +463,71 @@ describe("DocumentStore", () => {
     ]);
   });
 
+  it("reserves the larger new size after a failed didChange", async () => {
+    let changes = 0;
+    const { client, calls } = scriptedClient((method) => method === "textDocument/didChange" && ++changes === 1);
+    const store = new DocumentStore({
+      client,
+      generation: 1,
+      capabilities: { textDocumentSync: { openClose: true, change: 2 } },
+      maxBytes: 4,
+    });
+    await store.syncSnapshot(snapshot("file:///a.ts", "1"));
+    expect(await store.syncSnapshot(snapshot("file:///a.ts", "123"))).toMatchObject({ ok: false, code: "E_PROTOCOL" });
+    expect(await store.syncSnapshot(snapshot("file:///b.ts", "123"))).toMatchObject({ ok: true });
+    expect(store.trackedUris()).toEqual(["file:///b.ts"]);
+    expect(calls.map((call) => call.method)).toEqual([
+      "textDocument/didOpen",
+      "textDocument/didChange",
+      "textDocument/didClose",
+      "textDocument/didOpen",
+    ]);
+  });
+
+  it("keeps the larger previous size reserved after a failed didChange shrink", async () => {
+    let changes = 0;
+    const { client, calls } = scriptedClient((method) => method === "textDocument/didChange" && ++changes === 1);
+    const store = new DocumentStore({
+      client,
+      generation: 1,
+      capabilities: { textDocumentSync: { openClose: true, change: 2 } },
+      maxBytes: 4,
+    });
+    await store.syncSnapshot(snapshot("file:///a.ts", "123"));
+    expect(await store.syncSnapshot(snapshot("file:///a.ts", "1"))).toMatchObject({ ok: false, code: "E_PROTOCOL" });
+    expect(await store.syncSnapshot(snapshot("file:///b.ts", "123"))).toMatchObject({ ok: true });
+    expect(store.trackedUris()).toEqual(["file:///b.ts"]);
+    expect(calls.map((call) => call.method)).toEqual([
+      "textDocument/didOpen",
+      "textDocument/didChange",
+      "textDocument/didClose",
+      "textDocument/didOpen",
+    ]);
+  });
+
+  it("clears desynced after a successful eviction close", async () => {
+    let changes = 0;
+    const { client, calls } = scriptedClient((method) => method === "textDocument/didChange" && ++changes === 1);
+    const store = new DocumentStore({
+      client,
+      generation: 1,
+      capabilities: { textDocumentSync: { openClose: true, change: 2 } },
+      maxDocuments: 1,
+    });
+    await store.syncSnapshot(snapshot("file:///a.ts", "a"));
+    expect(await store.syncSnapshot(snapshot("file:///a.ts", "b"))).toMatchObject({ ok: false, code: "E_PROTOCOL" });
+    expect(await store.syncSnapshot(snapshot("file:///c.ts", "c"))).toMatchObject({ ok: true });
+    expect(await store.syncSnapshot(snapshot("file:///a.ts", "a"))).toMatchObject({ ok: true });
+    expect(calls.map((call) => call.method)).toEqual([
+      "textDocument/didOpen",
+      "textDocument/didChange",
+      "textDocument/didClose",
+      "textDocument/didOpen",
+      "textDocument/didClose",
+      "textDocument/didOpen",
+    ]);
+  });
+
   it("returns E_PROTOCOL when the initial didOpen fails and rebuilds on retry", async () => {
     const uri = "file:///a.ts";
     let opens = 0;

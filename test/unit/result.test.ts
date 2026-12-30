@@ -80,11 +80,30 @@ describe("SnapshotPager", () => {
     });
   });
 
+  it("preserves annotated truncation on the final page", () => {
+    const pager = new SnapshotPager();
+    const pagination = pager.create(binding, ["a", "b"], 0);
+    if (pagination === "too_large") throw new Error("unexpected");
+    pager.annotate(pagination.cursor!, { truncated: true });
+    const first = pager.page(pagination.cursor!, binding, 1);
+    expect(first.truncated).toBe(true);
+    const last = pager.page(first.nextCursor!, binding, 1);
+    expect(last.truncated).toBe(true);
+    expect(last.nextCursor).toBeUndefined();
+  });
+
   it("checks external target validity", () => {
     const pager = new SnapshotPager();
     const pagination = pager.create(binding, ["a", "b"], 1);
     if (pagination === "too_large") throw new Error("unexpected");
     expect(pager.page(pagination.cursor!, binding, 1, () => false)).toMatchObject({ status: "stale" });
+  });
+
+  it("counts structured records toward the snapshot budget", () => {
+    const pager = new SnapshotPager({ maxSnapshotBytes: 200 });
+    const result = pager.create(binding, ["short"], 0, [{ text: "x".repeat(300) }]);
+    expect(result).toBe("too_large");
+    expect(pager.size()).toBe(0);
   });
 
   it("caps snapshots and rejects oversized payloads", () => {

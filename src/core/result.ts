@@ -18,6 +18,7 @@ export interface CursorBinding {
   warnings?: readonly string[];
   freshness?: string;
   status?: string;
+  truncated?: boolean;
   language?: string;
 }
 
@@ -72,7 +73,7 @@ export class SnapshotPager {
     offset: number,
     records: readonly unknown[] = [],
   ): Pagination | "too_large" {
-    const bytes = Buffer.byteLength(JSON.stringify(items), "utf8");
+    const bytes = Buffer.byteLength(JSON.stringify({ binding, items, records }), "utf8");
     if (bytes > this.maxSnapshotBytes) return "too_large";
     this.prune();
     while (this.entries.size >= this.maxSnapshots) {
@@ -98,7 +99,10 @@ export class SnapshotPager {
     return this.entries.get(cursor)?.binding;
   }
 
-  annotate(cursor: string, patch: Partial<Pick<CursorBinding, "warnings" | "freshness" | "status">>): void {
+  annotate(
+    cursor: string,
+    patch: Partial<Pick<CursorBinding, "warnings" | "freshness" | "status" | "truncated">>,
+  ): void {
     const entry = this.entries.get(cursor);
     if (entry === undefined) return;
     entry.binding = { ...entry.binding, ...patch };
@@ -133,8 +137,9 @@ export class SnapshotPager {
       used += size;
     }
     const nextOffset = entry.offset + items.length;
-    const truncated = nextOffset < entry.items.length;
-    if (truncated) {
+    const hasMore = nextOffset < entry.items.length;
+    const truncated = hasMore || entry.binding.truncated === true;
+    if (hasMore) {
       entry.offset = nextOffset;
       entry.lastUsedAt = this.now();
     } else {
@@ -144,7 +149,7 @@ export class SnapshotPager {
       status: "ok",
       items,
       records: entry.records.slice(recordStart, nextOffset),
-      ...(truncated ? { nextCursor: cursor } : {}),
+      ...(hasMore ? { nextCursor: cursor } : {}),
       truncated,
     };
   }

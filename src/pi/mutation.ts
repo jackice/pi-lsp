@@ -1,4 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
 import { isRecord } from "../core/guards.js";
 
 export interface ToolResultLike {
@@ -52,7 +51,7 @@ interface PendingBatch {
   timer: NodeJS.Timeout;
 }
 
-export type Inspector = (paths: string[]) => Promise<string | undefined>;
+export type Inspector = (paths: string[], signal: AbortSignal) => Promise<string | undefined>;
 
 /** 同批并发 hook 共享一个 300ms 收集窗口和首个结果起算的 1s 绝对期限。 */
 export class MutationBatcher {
@@ -61,6 +60,9 @@ export class MutationBatcher {
   private readonly deadlineMs: number;
   private readonly maxFiles: number;
   private pending: PendingBatch | undefined;
+  private active: Promise<void> | undefined;
+  private activeController: AbortController | undefined;
+  private activePending: PendingBatch | undefined;
   private disposed = false;
 
   constructor(inspector: Inspector, options: BatchOptions = {}) {
@@ -93,19 +95,63 @@ export class MutationBatcher {
   }
 
   async flush(): Promise<void> {
+    if (this.disposed || this.active !== undefined) return;
     const pending = this.pending;
     if (pending === undefined) return;
     this.pending = undefined;
     clearTimeout(pending.timer);
     const paths = [...pending.paths].slice(0, this.maxFiles);
     const remaining = Math.max(0, pending.startedAt + this.deadlineMs - Date.now());
-    let text: string | undefined;
+    const controller = new AbortController();
+    const deadline = Promise.withResolvers<void>();
+    const timer = setTimeout(() => deadline.resolve(), remaining);
+    timer.unref();
+    const aborted = Promise.withResolvers<void>();
+    const onAbort = (): void => aborted.resolve();
+    controller.signal.addEventListener("abort", onAbort, { once: true });
+    this.activeController = controller;
+    this.activePending = pending;
+    const active = (async () => {
+      let text: string | undefined;
+      try {
+        text = await Promise.race([
+          this.inspector(paths, controller.signal),
+          deadline.promise.then(() => undefined),
+          aborted.promise.then(() => undefined),
+        ]);
+      } catch {
+        text = undefined;
+      }
+      pending.resolve(text);
+    })();
+    this.active = active;
     try {
-      text = await Promise.race([this.inspector(paths), delay(remaining).then(() => undefined)]);
-    } catch {
-      text = undefined;
+      await active;
+    } finally {
+      clearTimeout(timer);
+      controller.signal.removeEventListener("abort", onAbort);
+      if (this.active === active) this.active = undefined;
+      if (this.activeController === controller) this.activeController = undefined;
+      if (this.activePending === pending) this.activePending = undefined;
+      this.schedulePending();
     }
-    pending.resolve(text);
+  }
+
+  private schedulePending(): void {
+    if (this.disposed || this.active !== undefined || this.pending === undefined) return;
+    const next = this.pending;
+    clearTimeout(next.timer);
+    const due = Math.max(
+      0,
+      Math.min(next.startedAt + this.debounceMs, next.startedAt + this.deadlineMs) - Date.now(),
+    );
+    if (due === 0) {
+      void this.flush();
+      return;
+    }
+    const timer = setTimeout(() => void this.flush(), due);
+    timer.unref();
+    next.timer = timer;
   }
 
   dispose(): void {
@@ -115,6 +161,12 @@ export class MutationBatcher {
       this.pending.resolve(undefined);
       this.pending = undefined;
     }
+    if (this.activePending !== undefined) {
+      this.activePending.resolve(undefined);
+      this.activePending = undefined;
+    }
+    this.activeController?.abort();
+    this.activeController = undefined;
   }
 }
 
