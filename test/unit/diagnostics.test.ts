@@ -241,6 +241,28 @@ describe("DiagnosticStore pull", () => {
     expect(calls[1]?.params).not.toHaveProperty("previousResultId");
   });
 
+  it("retries when a push replaces the record while a pull request is in flight", async () => {
+    const gate = Promise.withResolvers<unknown>();
+    const { client: fake, calls } = client([
+      { kind: "full", items: [diagnostic], resultId: "r1" },
+      gate.promise,
+      { kind: "full", items: [diagnostic], resultId: "r3" },
+    ]);
+    const diagnostics = store(fake, { diagnosticProvider: {} });
+    await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    const inFlight = diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    diagnostics.acceptPush({ uri: "file:///a.ts", version: 2, diagnostics: [] });
+    gate.resolve({ kind: "unchanged" });
+    const result = await inFlight;
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.unchanged).toBe(false);
+    expect(result.record).toMatchObject({ source: "pull", resultId: "r3" });
+    expect(result.record.diagnostics).toHaveLength(1);
+    const retryParams = calls[2]?.params as { previousResultId?: string } | undefined;
+    expect(retryParams?.previousResultId).toBeUndefined();
+  });
+
   it("shares one absolute deadline across unchanged retries", async () => {
     let now = 0;
     const calls: Array<{ timeoutMs: number | undefined; previousResultId: string | undefined }> = [];

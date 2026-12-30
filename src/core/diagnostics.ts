@@ -234,7 +234,12 @@ export class DiagnosticStore {
     if (first.kind === "unchanged") {
       if (!canReuse) return { ok: false, status: "protocol", message: PULL_UNCHANGED_RETRY_REASON };
       const record = this.records.get(request.uri);
-      if (record === undefined || record.version !== request.version || record.hash !== request.hash) {
+      if (
+        record === undefined ||
+        record !== current ||
+        record.version !== request.version ||
+        record.hash !== request.hash
+      ) {
         const retried = await this.requestPull(request, undefined, deadline);
         if (!retried.ok) return retried;
         if (retried.kind === "unchanged") {
