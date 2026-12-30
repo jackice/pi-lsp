@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5 (2026-12-30)
+
+- Report that LSP is enabled and servers start lazily when `status` finds no running servers, and list the actions that require `file` in the tool schema so the model does not treat a missing server as a disabled tool.
+
 ## 0.2.4 (2026-12-30)
 
 - Harden request cancellation and connection teardown: pre-cancelled requests leave no pending state, requests and notifications after connection close fail cleanly, fatal listeners are isolated, and connections reset after repeated unanswered timeouts or cancellations.
