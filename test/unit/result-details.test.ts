@@ -83,6 +83,48 @@ describe("details V1", () => {
     expect(details.snapshot).toEqual({ kind: "message", message: "reloaded" });
   });
 
+  it("uses the tool message for empty structured snapshots", () => {
+    const statusText =
+      "lsp enabled; no language servers running yet. Pass a `file` to a query (for example diagnostics) to start the matching server automatically.";
+    const status = buildDetails(
+      { status: "ok", content: statusText, items: [], servers: [] },
+      "status",
+      1,
+    );
+    expect(status.snapshot).toEqual({ kind: "message", message: statusText });
+    const diagnostics = buildDetails(
+      { status: "ok", content: "(no results)", freshness: "fresh", items: [] },
+      "diagnostics",
+      4,
+    );
+    expect(diagnostics.snapshot).toEqual({ kind: "message", message: "(no results)" });
+    const stale = buildDetails(
+      { status: "partial", content: "(no results)", freshness: "stale", warnings: ["diagnostics are stale"], items: [] },
+      "diagnostics",
+      4,
+    );
+    expect(stale.snapshot).toEqual({ kind: "message", message: "(no results); diagnostics are stale" });
+    const incomplete = buildDetails(
+      {
+        status: "partial",
+        content: "diagnostics: incomplete result (not necessarily clean)",
+        freshness: "fresh",
+        warnings: ["diagnostics truncated (2 dropped)"],
+        items: [],
+      },
+      "diagnostics",
+      4,
+    );
+    expect(incomplete.snapshot).toEqual({
+      kind: "message",
+      message: "diagnostics: incomplete result (not necessarily clean); diagnostics truncated (2 dropped)",
+    });
+    const symbols = buildDetails({ status: "ok", content: "(no results)", items: [] }, "workspace_symbols", 2);
+    expect(symbols.snapshot).toEqual({ kind: "message", message: "(no results)" });
+    const locations = buildDetails({ status: "ok", content: "(no results)", items: [] }, "references", 2);
+    expect(locations.snapshot).toEqual({ kind: "message", message: "(no results)" });
+  });
+
   it("does not fabricate a total for truncated pages", () => {
     const details = buildDetails(
       { status: "partial", content: "", truncated: true, nextCursor: "c", items: [location(0)] },

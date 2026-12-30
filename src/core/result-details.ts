@@ -82,49 +82,75 @@ export function buildDetails(
   ui?: "auto" | "text",
 ): DetailsV1 {
   const items = (response.items ?? []).slice(0, DETAILS_MAX_RECORDS);
+  const messageSnapshot = (extra: readonly string[] = []): DetailsSnapshot => {
+    const base = response.content.length > 0 ? response.content : "(no results)";
+    const parts = [base];
+    for (const part of extra) {
+      if (part.length > 0 && !parts.includes(part)) parts.push(part);
+    }
+    return { kind: "message", message: clip(parts.join("; "), DETAILS_MAX_MESSAGE_BYTES) };
+  };
   let snapshot: DetailsSnapshot;
   if (action === "hover") {
     snapshot = { kind: "hover", text: clip(response.content, DETAILS_MAX_MESSAGE_BYTES) };
   } else if (action === "diagnostics") {
-    snapshot = {
-      kind: "diagnostics",
-      diagnostics: items.slice(0, DETAILS_MAX_RECORDS).map((item) => ({
-        path: item.path,
-        line: item.line,
-        column: item.column,
-        severity: item.severity ?? "diagnostic",
-        ...(item.code === undefined ? {} : { code: item.code }),
-        message: clip(item.message ?? item.text, DETAILS_MAX_MESSAGE_BYTES),
-        ...(item.freshness === undefined ? {} : { freshness: item.freshness }),
-      })),
-      ...(response.freshness === undefined ? {} : { freshness: response.freshness }),
-    };
+    snapshot =
+      items.length === 0
+        ? messageSnapshot([
+            ...(response.freshness === undefined || response.freshness === "fresh"
+              ? []
+              : [`diagnostics are ${response.freshness}`]),
+            ...(response.warnings ?? []),
+          ])
+        : {
+            kind: "diagnostics",
+            diagnostics: items.slice(0, DETAILS_MAX_RECORDS).map((item) => ({
+              path: item.path,
+              line: item.line,
+              column: item.column,
+              severity: item.severity ?? "diagnostic",
+              ...(item.code === undefined ? {} : { code: item.code }),
+              message: clip(item.message ?? item.text, DETAILS_MAX_MESSAGE_BYTES),
+              ...(item.freshness === undefined ? {} : { freshness: item.freshness }),
+            })),
+            ...(response.freshness === undefined ? {} : { freshness: response.freshness }),
+          };
   } else if (action === "document_symbols" || action === "workspace_symbols") {
-    snapshot = {
-      kind: "symbols",
-      symbols: items.map((item) => ({
-        name: clip(item.name ?? item.path, 256),
-        kind: item.kind ?? "symbol",
-        path: item.path,
-        line: item.line,
-        column: item.column,
-        ...(item.depth === undefined ? {} : { depth: Math.min(item.depth, DETAILS_MAX_DEPTH) }),
-      })),
-    };
+    snapshot =
+      items.length === 0
+        ? messageSnapshot()
+        : {
+            kind: "symbols",
+            symbols: items.map((item) => ({
+              name: clip(item.name ?? item.path, 256),
+              kind: item.kind ?? "symbol",
+              path: item.path,
+              line: item.line,
+              column: item.column,
+              ...(item.depth === undefined ? {} : { depth: Math.min(item.depth, DETAILS_MAX_DEPTH) }),
+            })),
+          };
   } else if (action === "status") {
-    snapshot = { kind: "server-status", servers: (response.servers ?? []).map((server) => ({ ...server })) };
+    const servers = response.servers ?? [];
+    snapshot =
+      servers.length === 0
+        ? messageSnapshot()
+        : { kind: "server-status", servers: servers.map((server) => ({ ...server })) };
   } else if (LOCATION_ACTIONS.has(action)) {
-    snapshot = {
-      kind: "locations",
-      locations: items.map((item) => ({
-        path: item.path,
-        line: item.line,
-        column: item.column,
-        ...(item.external === true ? { external: true } : {}),
-      })),
-    };
+    snapshot =
+      items.length === 0
+        ? messageSnapshot()
+        : {
+            kind: "locations",
+            locations: items.map((item) => ({
+              path: item.path,
+              line: item.line,
+              column: item.column,
+              ...(item.external === true ? { external: true } : {}),
+            })),
+          };
   } else {
-    snapshot = { kind: "message", message: clip(response.content, DETAILS_MAX_MESSAGE_BYTES) };
+    snapshot = messageSnapshot();
   }
   const details: DetailsV1 = {
     kind: "pi-lsp",

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentToolResult, Theme } from "@earendil-works/pi-coding-agent";
 import { buildDetails } from "../../src/core/result-details.js";
-import type { QueryResponse } from "../../src/core/query.js";
+import type { QueryAction, QueryResponse } from "../../src/core/query.js";
 import { renderLspCall, renderLspResult } from "../../src/pi/renderer.js";
 
 const theme = {
@@ -9,7 +9,7 @@ const theme = {
   bold: (text: string) => text,
 } as unknown as Theme;
 
-function result(response: QueryResponse, action: "definition" | "diagnostics" | "hover"): AgentToolResult<unknown> {
+function result(response: QueryResponse, action: QueryAction): AgentToolResult<unknown> {
   return {
     content: [{ type: "text", text: response.content }],
     details: buildDetails(response, action, 12),
@@ -65,6 +65,48 @@ describe("lsp renderer", () => {
   it("renders call summaries", () => {
     const text = render(renderLspCall({ action: "hover", file: "a.ts", line: 3, column: 4 }, theme, { state: {} }), 80);
     expect(text.trim()).toBe("lsp hover a.ts:3:4");
+  });
+
+  it("renders a visible message when status or diagnostics are empty", () => {
+    const status = renderLspResult(
+      result(
+        {
+          status: "ok",
+          content:
+            "lsp enabled; no language servers running yet. Pass a `file` to a query (for example diagnostics) to start the matching server automatically.",
+          items: [],
+          servers: [],
+        },
+        "status",
+      ),
+      { expanded: false, isPartial: false },
+      theme,
+      { state: {} },
+    );
+    const statusText = render(status, 120);
+    expect(statusText).toContain("lsp status");
+    expect(statusText).toContain("no language servers running yet");
+    const diagnostics = renderLspResult(
+      result({ status: "ok", content: "(no results)", freshness: "fresh", items: [] }, "diagnostics"),
+      { expanded: false, isPartial: false },
+      theme,
+      { state: {} },
+    );
+    const diagnosticsText = render(diagnostics, 120);
+    expect(diagnosticsText).toContain("lsp diagnostics");
+    expect(diagnosticsText).toContain("(no results)");
+    const stale = renderLspResult(
+      result(
+        { status: "partial", content: "(no results)", freshness: "stale", warnings: ["diagnostics are stale"], items: [] },
+        "diagnostics",
+      ),
+      { expanded: false, isPartial: false },
+      theme,
+      { state: {} },
+    );
+    const staleText = render(stale, 120);
+    expect(staleText).toContain("lsp diagnostics");
+    expect(staleText).toContain("diagnostics are stale");
   });
 
   it("shows non-fresh diagnostics", () => {
