@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.4 (2026-12-30)
+
+- Harden request cancellation and connection teardown: pre-cancelled requests leave no pending state, requests and notifications after connection close fail cleanly, fatal listeners are isolated, and connections reset after repeated unanswered timeouts or cancellations.
+- Preserve document-store capacity when `didOpen`, `didChange`, or `didClose` notifications fail, rebuild desynced documents deterministically, and clear stale desync markers after successful close.
+- Make server lifecycle cancellation-safe: reload drains active leases before stopping, idle eviction rechecks leases and generation, cancelled startups clean up reserved capacity, stop hooks isolate synchronous errors, and crashed servers release generation caches.
+- Limit each language server to four concurrent queries, apply query time budgets across synchronization and requests, and keep post-edit diagnostics batches to one active inspector with batch cancellation propagation.
+- Treat invalid or truncated diagnostics as incomplete rather than clean, restrict `resultId` caching to complete pull records, refetch when a push replaces the cached record, share retry deadlines, and include structured records in pagination snapshot limits.
+- Exclude `E_BUSY` capacity contention from startup-failure backoff and remove stale `test:e2e` and `bench` scripts.
+
 ## 0.2.3
 
 - Widen the optional `@jackice/pi-ui` peer to `>=0.9.1 <0.12.0`: `views/lsp` first shipped in 0.9.1, and the rich view is verified against 0.9.1, 0.10.2 and 0.11.6, so hosts no longer need a pi-lsp release per pi-ui minor.
