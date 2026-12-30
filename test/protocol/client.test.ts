@@ -199,6 +199,95 @@ describe("ProtocolClient", () => {
     h.server.dispose();
   });
 
+  it("resets the connection after repeated unanswered timeouts", async () => {
+    vi.useFakeTimers();
+    const h = connected();
+    let fatalCode: string | undefined;
+    h.client.onFatal((error) => {
+      fatalCode = error.code;
+    });
+    h.server.onRequest("test/never", () => new Promise(() => undefined));
+    for (let i = 0; i < 8; i += 1) {
+      const pending = h.client.request("test/never", {}, { timeoutMs: 20 });
+      const expectation = expect(pending).rejects.toMatchObject({ code: "E_TIMEOUT" });
+      await vi.advanceTimersByTimeAsync(20);
+      await expectation;
+    }
+    expect(fatalCode).toBe("E_PROTOCOL");
+    await expect(h.client.request("test/echo", {})).rejects.toMatchObject({ code: "E_PROTOCOL" });
+    expect(pendingRequestCount(h.client)).toBe(0);
+    h.server.dispose();
+  });
+
+  it("does not reset the connection on a single unanswered timeout", async () => {
+    vi.useFakeTimers();
+    const h = connected();
+    const fatal = vi.fn();
+    h.client.onFatal(fatal);
+    h.server.onRequest("test/never", () => new Promise(() => undefined));
+    h.server.onRequest("test/echo", (params) => params);
+    const pending = h.client.request("test/never", {}, { timeoutMs: 20 });
+    const expectation = expect(pending).rejects.toMatchObject({ code: "E_TIMEOUT" });
+    await vi.advanceTimersByTimeAsync(20);
+    await expectation;
+    expect(fatal).not.toHaveBeenCalled();
+    const echo = h.client.request("test/echo", { value: 1 });
+    await vi.advanceTimersByTimeAsync(20);
+    await expect(echo).resolves.toEqual({ value: 1 });
+    h.close();
+  });
+
+  it("stops counting a timed-out request when the server later responds", async () => {
+    vi.useFakeTimers();
+    const h = connected();
+    const fatal = vi.fn();
+    h.client.onFatal(fatal);
+    const response = Promise.withResolvers<unknown>();
+    h.server.onRequest("test/late", () => response.promise);
+    h.server.onRequest("test/never", () => new Promise(() => undefined));
+    const late = h.client.request("test/late", {}, { timeoutMs: 20 });
+    const lateExpectation = expect(late).rejects.toMatchObject({ code: "E_TIMEOUT" });
+    await vi.advanceTimersByTimeAsync(20);
+    await lateExpectation;
+    response.resolve({ ok: true });
+    await vi.advanceTimersByTimeAsync(20);
+    for (let i = 0; i < 7; i += 1) {
+      const pending = h.client.request("test/never", {}, { timeoutMs: 20 });
+      const expectation = expect(pending).rejects.toMatchObject({ code: "E_TIMEOUT" });
+      await vi.advanceTimersByTimeAsync(20);
+      await expectation;
+    }
+    expect(fatal).not.toHaveBeenCalled();
+    h.close();
+  });
+
+  it("rejects requests and notifications after the connection is closed", async () => {
+    vi.useFakeTimers();
+    const h = connected();
+    const fatal = Promise.withResolvers<void>();
+    h.client.onFatal(() => fatal.resolve());
+    h.toClient.write("Content-Length: 99999999\r\n\r\n");
+    await fatal.promise;
+    await expect(h.client.request("test/echo", {}, { timeoutMs: 50 })).rejects.toMatchObject({ code: "E_PROTOCOL" });
+    await expect(h.client.notify("textDocument/didOpen", {}, 50)).rejects.toMatchObject({ code: "E_PROTOCOL" });
+    expect(pendingRequestCount(h.client)).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(100);
+    h.server.dispose();
+  });
+
+  it("cleans up when the underlying connection throws synchronously", async () => {
+    vi.useFakeTimers();
+    const h = connected();
+    connectionOf(h.client).dispose();
+    await expect(h.client.request("test/echo", {}, { timeoutMs: 50 })).rejects.toMatchObject({ code: "E_SERVER" });
+    await expect(h.client.notify("textDocument/didOpen", {}, 50)).rejects.toMatchObject({ code: "E_SERVER" });
+    expect(pendingRequestCount(h.client)).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(100);
+    h.server.dispose();
+  });
+
   it("rejects new requests after dispose", async () => {
     const h = connected();
     h.client.dispose();

@@ -391,12 +391,16 @@ export class ServerManager {
 
   private async startServer(key: string, request: AcquireRequest, signal: AbortSignal): Promise<Instance> {
     if (this.disposed) throw new ManagerError("E_DISPOSED", "server manager disposed");
-    if (signal.aborted) throw cancelled();
-    await this.reserveSlot();
+    if (isAborted(signal)) throw cancelled();
+    let slotReserved = false;
     let processHandle: ManagedProcess | undefined;
     let client: ProtocolClient | undefined;
     let dataDir: DataDirLease | undefined;
+    let onAbort: (() => void) | undefined;
     try {
+      await this.reserveSlot();
+      slotReserved = true;
+      if (isAborted(signal)) throw cancelled();
       const adapter = adapterFor(request.language);
       const resolved = await resolveServer({
         language: request.language,
@@ -406,11 +410,13 @@ export class ServerManager {
         agentDir: this.options.agentDir,
         ...(this.options.env === undefined ? {} : { env: this.options.env }),
       });
+      if (isAborted(signal)) throw cancelled();
       if (!resolved.ok) throw new ManagerError(resolved.code, resolved.message, resolved.code === "E_NOT_FOUND");
 
       const configured = request.config.server[request.language];
       this.logger.info(`starting ${request.language}: ${resolved.value.execPath} ${resolved.value.args.join(" ")} (${resolved.value.source})`);
       const currentTarget = await canonicalize(resolved.value.execPath);
+      if (isAborted(signal)) throw cancelled();
       if (currentTarget !== resolved.value.path) {
         throw new ManagerError("E_DENIED", "language server executable changed after validation");
       }
@@ -436,6 +442,12 @@ export class ServerManager {
           args = [...args, "-data", dataDir.dir];
         }
       }
+      if (isAborted(signal)) throw cancelled();
+
+      const abort = new AbortController();
+      onAbort = (): void => abort.abort();
+      if (isAborted(signal)) abort.abort();
+      else signal.addEventListener("abort", onAbort, { once: true });
 
       processHandle = spawnManaged({ command: resolved.value.execPath, args, cwd: request.root, env });
       let stderrTail = "";
@@ -451,6 +463,7 @@ export class ServerManager {
       if (request.language === "java" && dataDir !== undefined) {
         await writeDataDirLock(dataDir.dir, processHandle.pid).catch(() => undefined);
       }
+      if (isAborted(signal)) throw cancelled();
       const serverProcess = processHandle;
       const diagnosticListeners = new Set<(params: unknown) => void>();
       const bufferedDiagnostics: unknown[] = [];
@@ -475,13 +488,11 @@ export class ServerManager {
       });
 
       const timeoutMs = this.startupTimeout(request.language);
-      const abort = new AbortController();
-      const onAbort = (): void => abort.abort();
-      signal.addEventListener("abort", onAbort, { once: true });
       let init: unknown;
       const spawnFailure = new Promise<never>((_, reject) => {
         serverProcess.child.once("error", (error: Error) => reject(new ManagerError("E_START", error.message)));
       });
+      if (isAborted(signal)) throw cancelled();
       try {
         init = await Promise.race([
           client.request<{ capabilities?: unknown; serverInfo?: unknown }>(
@@ -499,7 +510,9 @@ export class ServerManager {
             { timeoutMs, signal: abort.signal },
           ),
           spawnFailure,
-        ]).finally(() => signal.removeEventListener("abort", onAbort));
+        ]).finally(() => {
+          if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+        });
       } catch (error) {
         if (error instanceof ProtocolError && (error.code === "E_TIMEOUT" || error.code === "E_CANCELLED")) throw error;
         throw new ManagerError("E_START", error instanceof Error ? error.message : String(error));
@@ -507,12 +520,14 @@ export class ServerManager {
       if (!isRecord(init) || !isRecord(init.capabilities)) {
         throw new ManagerError("E_PROTOCOL", "initialize response has no capabilities", false);
       }
+      if (isAborted(signal)) throw cancelled();
       await client.notify("initialized", {});
       if (configured?.initializationOptions !== undefined) {
         await client
           .notify("workspace/didChangeConfiguration", { settings: configured.initializationOptions })
           .catch(() => undefined);
       }
+      if (isAborted(signal)) throw cancelled();
       const generation = (this.generations.get(key) ?? 0) + 1;
       this.generations.set(key, generation);
       const instance: Instance = {
@@ -552,9 +567,10 @@ export class ServerManager {
       this.instances.set(key, instance);
       client.onClose(() => this.handleUnexpectedClose(instance));
       client.onFatal(() => this.handleUnexpectedClose(instance));
-      signal.removeEventListener("abort", onAbort);
+      if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
       return instance;
     } catch (error) {
+      if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
       if (client !== undefined) client.dispose();
       let clean = true;
       if (processHandle !== undefined) {
@@ -563,7 +579,7 @@ export class ServerManager {
       }
       if (dataDir !== undefined && clean) await dataDir.release().catch(() => undefined);
       if (clean) {
-        this.reserved = Math.max(0, this.reserved - 1);
+        if (slotReserved) this.reserved = Math.max(0, this.reserved - 1);
       } else if (processHandle !== undefined) {
         this.recordOrphan({
           key,
@@ -769,11 +785,13 @@ export class ServerManager {
     if (this.idleRunning || this.disposed) return;
     this.idleRunning = true;
     try {
-      const now = Date.now();
-      const idle = [...this.instances.values()].filter(
-        (instance) => instance.state === "READY" && instance.leaseCount === 0 && now - instance.lastUsedAt > idleTimeoutMs,
-      );
-      for (const instance of idle) await this.stopInstance(instance, "idle");
+      for (const instance of Array.from(this.instances.values())) {
+        if (this.disposed) return;
+        if (this.instances.get(instance.key) !== instance) continue;
+        if (instance.state !== "READY" || instance.draining || instance.leaseCount !== 0) continue;
+        if (Date.now() - instance.lastUsedAt <= idleTimeoutMs) continue;
+        await this.stopInstance(instance, "idle");
+      }
     } finally {
       this.idleRunning = false;
     }
@@ -809,7 +827,14 @@ function isAborted(signal: AbortSignal | undefined): boolean {
 }
 
 function isRetryableStartFailure(error: unknown): boolean {
-  return error instanceof ManagerError && error.code !== "E_CANCELLED" && error.code !== "E_DENIED" && error.code !== "E_TRUST" && error.code !== "E_NOT_FOUND";
+  return (
+    error instanceof ManagerError &&
+    error.code !== "E_CANCELLED" &&
+    error.code !== "E_DENIED" &&
+    error.code !== "E_TRUST" &&
+    error.code !== "E_NOT_FOUND" &&
+    error.code !== "E_BUSY"
+  );
 }
 
 function toManagerError(error: unknown): ManagerError {

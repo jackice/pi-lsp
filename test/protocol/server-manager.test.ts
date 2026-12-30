@@ -1,6 +1,6 @@
 import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { setTimeout as delay } from "node:timers/promises";
+import { setImmediate as immediate, setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -63,6 +63,25 @@ function alive(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+async function waitClockTick(): Promise<void> {
+  const start = Date.now();
+  while (Date.now() <= start) await immediate();
+}
+
+function attemptsSize(instance: ServerManager): number {
+  const value: unknown = Reflect.get(instance, "attempts");
+  if (!(value instanceof Map)) throw new Error("attempts map is missing");
+  return value.size;
+}
+
+function evictIdle(instance: ServerManager, idleTimeoutMs: number): Promise<void> {
+  const method: unknown = Reflect.get(instance, "evictIdle");
+  if (typeof method !== "function") throw new Error("evictIdle is missing");
+  const result: unknown = Reflect.apply(method, instance, [idleTimeoutMs]);
+  if (!(result instanceof Promise)) throw new Error("evictIdle did not return a promise");
+  return result as Promise<void>;
 }
 
 afterEach(async () => {
@@ -284,6 +303,59 @@ describe("ServerManager", () => {
     expect(waitedResult).toMatchObject({ ok: false, error: { code: "E_UNAVAILABLE" } });
   });
 
+  it("does not start a server when the acquire is cancelled during eviction", async () => {
+    const rootA = await tempDir();
+    const rootB = await tempDir();
+    const instance = manager(rootA, { maxActive: 1 });
+    const first = await instance.acquire(request(rootA));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const hookStarted = Promise.withResolvers<void>();
+    const hookRelease = Promise.withResolvers<void>();
+    first.lease.server.beforeStop.add(() => {
+      hookStarted.resolve();
+      return hookRelease.promise;
+    });
+    first.lease.release();
+    const controller = new AbortController();
+    const pending = instance.acquire(request(rootB), controller.signal);
+    await hookStarted.promise;
+    controller.abort();
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { code: "E_CANCELLED" } });
+    hookRelease.resolve();
+    await vi.waitFor(() => {
+      expect(attemptsSize(instance)).toBe(0);
+    });
+    expect(instance.status()).toEqual([]);
+  });
+
+  it("does not stop an idle server that became leased during eviction", async () => {
+    const rootA = await tempDir();
+    const rootB = await tempDir();
+    const instance = manager(rootA, { maxActive: 2 });
+    const first = await instance.acquire(request(rootA));
+    const second = await instance.acquire(request(rootB));
+    expect(first.ok && second.ok).toBe(true);
+    if (!first.ok || !second.ok) return;
+    const hookStarted = Promise.withResolvers<void>();
+    const hookRelease = Promise.withResolvers<void>();
+    first.lease.server.beforeStop.add(() => {
+      hookStarted.resolve();
+      return hookRelease.promise;
+    });
+    first.lease.release();
+    second.lease.release();
+    await waitClockTick();
+    const eviction = evictIdle(instance, 0);
+    await hookStarted.promise;
+    const acquired = await instance.acquire(request(rootB));
+    expect(acquired.ok).toBe(true);
+    hookRelease.resolve();
+    await eviction;
+    expect(second.lease.server.isAlive()).toBe(true);
+    if (acquired.ok) acquired.lease.release();
+  });
+
   it("stops a leased server after the reload drain timeout", async () => {
     const root = await tempDir();
     const instance = manager(root, { reloadDrainTimeoutMs: 100 });
@@ -398,6 +470,21 @@ describe("ServerManager", () => {
     const second = await instance.acquire(request(other));
     expect(second).toMatchObject({ ok: false, error: { code: "E_BUSY" } });
     first.lease.release();
+  });
+
+  it("does not back off after a capacity rejection", async () => {
+    const root = await tempDir();
+    const other = await tempDir();
+    const instance = manager(root, { maxActive: 1 });
+    const first = await instance.acquire(request(root));
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const blocked = await instance.acquire(request(other));
+    expect(blocked).toMatchObject({ ok: false, error: { code: "E_BUSY" } });
+    first.lease.release();
+    const retried = await instance.acquire(request(other));
+    expect(retried.ok).toBe(true);
+    if (retried.ok) retried.lease.release();
   });
 
   it("cancels a queued start while another start is in flight", async () => {

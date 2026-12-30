@@ -22,6 +22,12 @@ function snapshot(uri: string, text: string, hash = text): FileSnapshot {
   return { path: uri.replace("file://", ""), uri, text, hash, size: Buffer.byteLength(text) };
 }
 
+function byteTotal(store: DocumentStore): number {
+  const value: unknown = Reflect.get(store, "totalBytes");
+  if (typeof value !== "number") throw new Error("totalBytes is missing");
+  return value;
+}
+
 function scriptedClient(shouldFail: (method: string) => boolean): {
   client: NotifyClient;
   calls: Array<{ method: string; params: unknown }>;
@@ -316,6 +322,92 @@ describe("DocumentStore", () => {
       "textDocument/didClose",
       "textDocument/didOpen",
     ]);
+  });
+
+  it("keeps the document count within maxDocuments under concurrent syncs", async () => {
+    const { client } = scriptedClient(() => false);
+    const store = new DocumentStore({
+      client,
+      generation: 1,
+      capabilities: { textDocumentSync: { openClose: true, change: 2 } },
+      maxDocuments: 1,
+    });
+    const results = await Promise.all([
+      store.syncSnapshot(snapshot("file:///a.ts", "a")),
+      store.syncSnapshot(snapshot("file:///b.ts", "b")),
+    ]);
+    expect(results.every((result) => result.ok)).toBe(true);
+    expect(store.trackedUris()).toEqual(["file:///b.ts"]);
+  });
+
+  it("rejects growth that exceeds maxBytes and keeps the previous content", async () => {
+    const { client } = recorder();
+    const store = new DocumentStore({
+      client,
+      generation: 1,
+      capabilities: { textDocumentSync: 1 },
+      maxBytes: 10,
+    });
+    const uri = "file:///grow.ts";
+    await store.syncSnapshot(snapshot(uri, "12345678"));
+    const grown = await store.syncSnapshot(snapshot(uri, "1234567890123"));
+    expect(grown).toMatchObject({ ok: false, code: "E_BUSY" });
+    expect(store.current(uri)).toMatchObject({ text: "12345678" });
+  });
+
+  it("evicts idle documents when an open document grows", async () => {
+    const { client, calls } = recorder();
+    const store = new DocumentStore({
+      client,
+      generation: 1,
+      capabilities: { textDocumentSync: { openClose: true, change: 2 } },
+      maxBytes: 10,
+    });
+    await store.syncSnapshot(snapshot("file:///a.ts", "123456"));
+    await store.syncSnapshot(snapshot("file:///b.ts", "12"));
+    const grown = await store.syncSnapshot(snapshot("file:///a.ts", "123456789"));
+    expect(grown).toMatchObject({ ok: true, synced: true });
+    expect(store.trackedUris()).toEqual(["file:///a.ts"]);
+    expect(store.current("file:///a.ts")).toMatchObject({ text: "123456789" });
+    expect(calls.some((call) => call.method === "textDocument/didClose")).toBe(true);
+  });
+
+  it("keeps byte accounting consistent when concurrent syncs evict", async () => {
+    const client: NotifyClient = {
+      notify: () => Promise.resolve(),
+    };
+    const store = new DocumentStore({
+      client,
+      generation: 1,
+      capabilities: { textDocumentSync: { openClose: true, change: 2 } },
+      maxDocuments: 1,
+      maxBytes: 1_000,
+    });
+    await store.syncSnapshot(snapshot("file:///old.ts", "aaaa"));
+    await Promise.all([
+      store.syncSnapshot(snapshot("file:///b.ts", "b")),
+      store.syncSnapshot(snapshot("file:///c.ts", "c")),
+    ]);
+    expect(store.trackedUris()).toEqual(["file:///c.ts"]);
+    expect(byteTotal(store)).toBe(1);
+  });
+
+  it("stops evicting when didClose fails during capacity eviction", async () => {
+    let closes = 0;
+    const { client, calls } = scriptedClient((method) => method === "textDocument/didClose" && ++closes === 1);
+    const store = new DocumentStore({
+      client,
+      generation: 1,
+      capabilities: { textDocumentSync: { openClose: true, change: 2 } },
+      maxDocuments: 2,
+    });
+    await store.syncSnapshot(snapshot("file:///a.ts", "a"));
+    await store.syncSnapshot(snapshot("file:///b.ts", "b"));
+    const result = await store.syncSnapshot(snapshot("file:///c.ts", "c"));
+    expect(result).toMatchObject({ ok: false, code: "E_PROTOCOL" });
+    expect(store.trackedUris()).toEqual(["file:///b.ts"]);
+    expect(calls.filter((call) => call.method === "textDocument/didOpen")).toHaveLength(2);
+    expect(await store.syncSnapshot(snapshot("file:///c.ts", "c"))).toMatchObject({ ok: true });
   });
 
   it("returns E_PROTOCOL when the initial didOpen fails and rebuilds on retry", async () => {

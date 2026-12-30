@@ -56,7 +56,7 @@ export class DocumentStore {
   private readonly documents = new Map<string, TrackedDocument>();
   private readonly versions = new Map<string, number>();
   private readonly desynced = new Set<string>();
-  private readonly queues = new Map<string, Promise<unknown>>();
+  private chain: Promise<void> = Promise.resolve();
   private readonly inUse = new Map<string, number>();
   private totalBytes = 0;
 
@@ -91,27 +91,19 @@ export class DocumentStore {
   }
 
   async syncSnapshot(snapshot: FileSnapshot): Promise<SyncResult> {
-    const previous = this.queues.get(snapshot.uri) ?? Promise.resolve();
-    const run = previous.then(
-      () => this.syncLocked(snapshot),
-      () => this.syncLocked(snapshot),
-    );
-    this.queues.set(
-      snapshot.uri,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return run;
+    return this.enqueue(() => this.syncLocked(snapshot));
   }
 
   async close(uri: string): Promise<void> {
-    await this.enqueue(uri, () => this.closeLocked(uri));
+    await this.enqueue(() => this.closeLocked(uri));
   }
 
   async closeAll(): Promise<void> {
-    await Promise.all([...this.documents.keys()].map((uri) => this.close(uri)));
+    await this.enqueue(async () => {
+      for (const uri of Array.from(this.documents.keys())) {
+        await this.closeLocked(uri);
+      }
+    });
   }
 
   async invalidate(uri: string): Promise<void> {
@@ -122,15 +114,11 @@ export class DocumentStore {
     return [...this.documents.keys()];
   }
 
-  private enqueue<T>(uri: string, task: () => Promise<T>): Promise<T> {
-    const previous = this.queues.get(uri) ?? Promise.resolve();
-    const run = previous.then(task, task);
-    this.queues.set(
-      uri,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(task, task);
+    this.chain = run.then(
+      () => undefined,
+      () => undefined,
     );
     return run;
   }
@@ -156,10 +144,14 @@ export class DocumentStore {
     if (existing === undefined && !this.versions.has(snapshot.uri) && this.versions.size >= this.highWaterLimit) {
       return { ok: false, code: "E_BUSY", message: "document version ledger is full" };
     }
-    if (existing === undefined) {
-      const evicted = await this.ensureCapacity(snapshot.text);
-      if (!evicted.ok) return evicted;
-    }
+    const incomingBytes = Buffer.byteLength(snapshot.text, "utf8");
+    const capacity = await this.ensureCapacity(
+      incomingBytes,
+      existing?.bytes ?? 0,
+      existing === undefined,
+      snapshot.uri,
+    );
+    if (!capacity.ok) return capacity;
 
     if (!this.sync.openClose) {
       if (this.sync.change !== "none") {
@@ -222,8 +214,7 @@ export class DocumentStore {
       return undefined;
     } catch (error) {
       this.desynced.add(uri);
-      const message = error instanceof Error ? error.message : String(error);
-      return { ok: false, code: "E_PROTOCOL", message: `document sync failed (${method}): ${message}` };
+      return documentSyncFailure(method, error);
     }
   }
 
@@ -249,36 +240,52 @@ export class DocumentStore {
     });
   }
 
-  private async ensureCapacity(incoming: string): Promise<{ ok: true } | DocumentStoreError> {
-    const incomingBytes = Buffer.byteLength(incoming, "utf8");
+  private async ensureCapacity(
+    incomingBytes: number,
+    replacingBytes: number,
+    addsDocument: boolean,
+    targetUri: string,
+  ): Promise<{ ok: true } | DocumentStoreError> {
     if (incomingBytes > this.maxBytes) {
       return { ok: false, code: "E_BUSY", message: "document exceeds the per-server byte budget" };
     }
-    while (this.documents.size >= this.maxDocuments || this.totalBytes + incomingBytes > this.maxBytes) {
+    while (
+      (addsDocument && this.documents.size >= this.maxDocuments) ||
+      this.totalBytes - replacingBytes + incomingBytes > this.maxBytes
+    ) {
       const victim = [...this.documents.values()]
-        .filter((doc) => (this.inUse.get(doc.uri) ?? 0) === 0)
+        .filter((doc) => doc.uri !== targetUri && (this.inUse.get(doc.uri) ?? 0) === 0)
         .sort((a, b) => a.lastUsedAt - b.lastUsedAt)[0];
       if (victim === undefined) {
         return { ok: false, code: "E_BUSY", message: "no evictable document" };
       }
-      await this.closeLocked(victim.uri);
+      const failure = await this.closeLocked(victim.uri, true);
+      if (failure !== undefined) return failure;
     }
     return { ok: true };
   }
 
-  private async closeLocked(uri: string): Promise<void> {
+  private async closeLocked(uri: string, strict = false): Promise<DocumentStoreError | undefined> {
     const doc = this.documents.get(uri);
-    if (doc === undefined) return;
+    if (doc === undefined) return undefined;
+    let failure: DocumentStoreError | undefined;
     if (doc.didOpen && this.sync.openClose) {
       try {
         await this.client.notify("textDocument/didClose", { textDocument: { uri } });
-      } catch {
+      } catch (error) {
         this.desynced.add(uri);
+        if (strict) failure = documentSyncFailure("textDocument/didClose", error);
       }
     }
     this.totalBytes -= doc.bytes;
     this.documents.delete(uri);
+    return failure;
   }
+}
+
+function documentSyncFailure(method: string, error: unknown): DocumentStoreError {
+  const message = error instanceof Error ? error.message : String(error);
+  return { ok: false, code: "E_PROTOCOL", message: `document sync failed (${method}): ${message}` };
 }
 
 function languageIdFor(path: string): string {
