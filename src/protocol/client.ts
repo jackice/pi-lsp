@@ -61,7 +61,7 @@ interface RequestOptions {
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
-const MAX_UNANSWERED_TIMEOUTS = 8;
+const MAX_UNANSWERED_REQUESTS = 8;
 
 export class ProtocolClient {
   private readonly connection: MessageConnection;
@@ -69,7 +69,7 @@ export class ProtocolClient {
   private readonly defaultTimeoutMs: number;
   private readonly pendingRequests = new Set<(error: ProtocolError) => void>();
   private readonly fatalListeners = new Set<(error: ProtocolError) => void>();
-  private readonly unansweredTimeouts = new Set<symbol>();
+  private readonly unansweredRequests = new Set<symbol>();
   private disposed = false;
   private closed = false;
 
@@ -81,7 +81,7 @@ export class ProtocolClient {
     this.registerNotifications();
     this.connection.onClose(() => {
       this.closed = true;
-      this.unansweredTimeouts.clear();
+      this.unansweredRequests.clear();
       this.rejectPending(new ProtocolError("E_PROTOCOL", "connection closed"));
     });
     this.connection.onError(([error]) => this.handleFatal(error));
@@ -105,7 +105,7 @@ export class ProtocolClient {
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
     const source = new CancellationTokenSource();
     const { promise, resolve, reject } = Promise.withResolvers<R>();
-    const timeoutMarker = Symbol("timeout");
+    const requestMarker = Symbol("request");
     let settled = false;
 
     const finish = (): void => {
@@ -113,7 +113,7 @@ export class ProtocolClient {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
     };
-    const fail = (error: ProtocolError, timedOut = false): void => {
+    const fail = (error: ProtocolError): void => {
       if (settled) return;
       if (!this.closed && !this.disposed) {
         try {
@@ -125,13 +125,15 @@ export class ProtocolClient {
       finish();
       this.pendingRequests.delete(closeHandler);
       reject(error);
-      if (timedOut) this.recordUnansweredTimeout(timeoutMarker);
+      if (error.code === "E_TIMEOUT" || error.code === "E_CANCELLED") {
+        this.recordUnansweredRequest(requestMarker);
+      }
     };
     const closeHandler = (error: ProtocolError): void => fail(error);
     this.pendingRequests.add(closeHandler);
     const onAbort = (): void => fail(new ProtocolError("E_CANCELLED", `request cancelled: ${method}`));
     const timer = setTimeout(
-      () => fail(new ProtocolError("E_TIMEOUT", `request timed out: ${method}`, true), true),
+      () => fail(new ProtocolError("E_TIMEOUT", `request timed out: ${method}`, true)),
       Math.max(1, timeoutMs),
     );
 
@@ -140,14 +142,14 @@ export class ProtocolClient {
     try {
       this.connection.sendRequest(method, params, source.token).then(
         (result) => {
-          this.unansweredTimeouts.delete(timeoutMarker);
+          this.unansweredRequests.delete(requestMarker);
           if (settled) return;
           finish();
           this.pendingRequests.delete(closeHandler);
           resolve(result as R);
         },
         (error: unknown) => {
-          this.unansweredTimeouts.delete(timeoutMarker);
+          this.unansweredRequests.delete(requestMarker);
           if (settled) return;
           finish();
           this.pendingRequests.delete(closeHandler);
@@ -192,7 +194,7 @@ export class ProtocolClient {
   private handleFatal(error: Error): void {
     if (this.closed) return;
     this.closed = true;
-    this.unansweredTimeouts.clear();
+    this.unansweredRequests.clear();
     const fatal = new ProtocolError("E_PROTOCOL", `protocol error: ${error.message}`);
     this.rejectPending(fatal);
     for (const listener of this.fatalListeners) {
@@ -222,15 +224,15 @@ export class ProtocolClient {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.unansweredTimeouts.clear();
+    this.unansweredRequests.clear();
     this.rejectPending(new ProtocolError("E_DISPOSED", "protocol client disposed"));
     this.connection.dispose();
   }
 
-  private recordUnansweredTimeout(marker: symbol): void {
-    this.unansweredTimeouts.add(marker);
-    if (this.unansweredTimeouts.size < MAX_UNANSWERED_TIMEOUTS) return;
-    this.handleFatal(new ProtocolError("E_PROTOCOL", "too many unanswered timed-out requests"));
+  private recordUnansweredRequest(marker: symbol): void {
+    this.unansweredRequests.add(marker);
+    if (this.unansweredRequests.size < MAX_UNANSWERED_REQUESTS) return;
+    this.handleFatal(new ProtocolError("E_PROTOCOL", "too many unanswered requests"));
   }
 
   private rejectPending(error: ProtocolError): void {

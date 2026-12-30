@@ -405,9 +405,62 @@ describe("DocumentStore", () => {
     await store.syncSnapshot(snapshot("file:///b.ts", "b"));
     const result = await store.syncSnapshot(snapshot("file:///c.ts", "c"));
     expect(result).toMatchObject({ ok: false, code: "E_PROTOCOL" });
-    expect(store.trackedUris()).toEqual(["file:///b.ts"]);
+    expect(store.trackedUris()).toEqual(["file:///a.ts", "file:///b.ts"]);
     expect(calls.filter((call) => call.method === "textDocument/didOpen")).toHaveLength(2);
     expect(await store.syncSnapshot(snapshot("file:///c.ts", "c"))).toMatchObject({ ok: true });
+    expect(store.trackedUris()).toEqual(["file:///b.ts", "file:///c.ts"]);
+  });
+
+  it("keeps capacity reserved when evicting didClose keeps failing", async () => {
+    const { client, calls } = scriptedClient((method) => method === "textDocument/didClose");
+    const store = new DocumentStore({
+      client,
+      generation: 1,
+      capabilities: { textDocumentSync: { openClose: true, change: 2 } },
+      maxDocuments: 1,
+    });
+    await store.syncSnapshot(snapshot("file:///a.ts", "a"));
+    expect(await store.syncSnapshot(snapshot("file:///b.ts", "b"))).toMatchObject({ ok: false, code: "E_PROTOCOL" });
+    expect(await store.syncSnapshot(snapshot("file:///b.ts", "b"))).toMatchObject({ ok: false, code: "E_PROTOCOL" });
+    expect(store.trackedUris()).toEqual(["file:///a.ts"]);
+    expect(calls.filter((call) => call.method === "textDocument/didOpen")).toHaveLength(1);
+  });
+
+  it("reserves capacity when didOpen fails without confirmation", async () => {
+    let opens = 0;
+    const { client, calls } = scriptedClient(
+      (method) => (method === "textDocument/didOpen" && ++opens === 1) || method === "textDocument/didClose",
+    );
+    const store = new DocumentStore({
+      client,
+      generation: 1,
+      capabilities: { textDocumentSync: { openClose: true, change: 2 } },
+      maxDocuments: 1,
+    });
+    expect(await store.syncSnapshot(snapshot("file:///a.ts", "a"))).toMatchObject({ ok: false, code: "E_PROTOCOL" });
+    expect(store.trackedUris()).toEqual(["file:///a.ts"]);
+    expect(await store.syncSnapshot(snapshot("file:///b.ts", "b"))).toMatchObject({ ok: false, code: "E_PROTOCOL" });
+    expect(store.trackedUris()).toEqual(["file:///a.ts"]);
+    expect(calls.filter((call) => call.method === "textDocument/didOpen")).toHaveLength(1);
+  });
+
+  it("recovers reserved capacity after an unconfirmed didOpen when didClose succeeds", async () => {
+    let opens = 0;
+    const { client, calls } = scriptedClient((method) => method === "textDocument/didOpen" && ++opens === 1);
+    const store = new DocumentStore({
+      client,
+      generation: 1,
+      capabilities: { textDocumentSync: { openClose: true, change: 2 } },
+      maxDocuments: 1,
+    });
+    expect(await store.syncSnapshot(snapshot("file:///a.ts", "a"))).toMatchObject({ ok: false, code: "E_PROTOCOL" });
+    expect(await store.syncSnapshot(snapshot("file:///b.ts", "b"))).toMatchObject({ ok: true });
+    expect(store.trackedUris()).toEqual(["file:///b.ts"]);
+    expect(calls.map((call) => call.method)).toEqual([
+      "textDocument/didOpen",
+      "textDocument/didClose",
+      "textDocument/didOpen",
+    ]);
   });
 
   it("returns E_PROTOCOL when the initial didOpen fails and rebuilds on retry", async () => {

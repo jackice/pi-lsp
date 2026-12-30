@@ -219,6 +219,44 @@ describe("ProtocolClient", () => {
     h.server.dispose();
   });
 
+  it("resets the connection after repeated cancelled requests go unanswered", async () => {
+    vi.useFakeTimers();
+    const h = connected();
+    let fatalCode: string | undefined;
+    h.client.onFatal((error) => {
+      fatalCode = error.code;
+    });
+    h.server.onRequest("test/never", () => new Promise(() => undefined));
+    for (let i = 0; i < 8; i += 1) {
+      const controller = new AbortController();
+      const pending = h.client.request("test/never", {}, { signal: controller.signal, timeoutMs: 5_000 });
+      const expectation = expect(pending).rejects.toMatchObject({ code: "E_CANCELLED" });
+      controller.abort();
+      await expectation;
+    }
+    expect(fatalCode).toBe("E_PROTOCOL");
+    await expect(h.client.request("test/echo", {})).rejects.toMatchObject({ code: "E_PROTOCOL" });
+    expect(pendingRequestCount(h.client)).toBe(0);
+    h.server.dispose();
+  });
+
+  it("does not count requests cancelled before they are sent", async () => {
+    vi.useFakeTimers();
+    const h = connected();
+    const fatal = vi.fn();
+    h.client.onFatal(fatal);
+    h.server.onRequest("test/never", () => new Promise(() => undefined));
+    for (let i = 0; i < 12; i += 1) {
+      const controller = new AbortController();
+      controller.abort();
+      await expect(h.client.request("test/never", {}, { signal: controller.signal })).rejects.toMatchObject({
+        code: "E_CANCELLED",
+      });
+    }
+    expect(fatal).not.toHaveBeenCalled();
+    h.close();
+  });
+
   it("does not reset the connection on a single unanswered timeout", async () => {
     vi.useFakeTimers();
     const h = connected();

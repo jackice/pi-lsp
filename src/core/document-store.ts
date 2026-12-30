@@ -171,7 +171,11 @@ export class DocumentStore {
       const failure = await this.sendTextDocument(snapshot.uri, "textDocument/didOpen", {
         textDocument: { uri: snapshot.uri, languageId: languageIdFor(snapshot.path), version, text: snapshot.text },
       });
-      if (failure !== undefined) return failure;
+      if (failure !== undefined) {
+        // 未确认送达的 didOpen 仍可能已在服务端打开，保留容量占用。
+        this.store(snapshot, version, true, existing);
+        return failure;
+      }
       this.store(snapshot, version, true, existing);
       return { ok: true, synced: true, version, didOpen: true };
     }
@@ -185,7 +189,10 @@ export class DocumentStore {
       const openFailure = await this.sendTextDocument(snapshot.uri, "textDocument/didOpen", {
         textDocument: { uri: snapshot.uri, languageId: languageIdFor(snapshot.path), version, text: snapshot.text },
       });
-      if (openFailure !== undefined) return openFailure;
+      if (openFailure !== undefined) {
+        this.store(snapshot, version, true, existing);
+        return openFailure;
+      }
       this.store(snapshot, version, true, existing);
       return { ok: true, synced: true, version, didOpen: true };
     }
@@ -268,18 +275,18 @@ export class DocumentStore {
   private async closeLocked(uri: string, strict = false): Promise<DocumentStoreError | undefined> {
     const doc = this.documents.get(uri);
     if (doc === undefined) return undefined;
-    let failure: DocumentStoreError | undefined;
     if (doc.didOpen && this.sync.openClose) {
       try {
         await this.client.notify("textDocument/didClose", { textDocument: { uri } });
       } catch (error) {
         this.desynced.add(uri);
-        if (strict) failure = documentSyncFailure("textDocument/didClose", error);
+        // didClose 失败时远端文档可能仍打开，保留记录与容量占用，等待下次重试。
+        return strict ? documentSyncFailure("textDocument/didClose", error) : undefined;
       }
     }
     this.totalBytes -= doc.bytes;
     this.documents.delete(uri);
-    return failure;
+    return undefined;
   }
 }
 
