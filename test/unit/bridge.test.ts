@@ -280,6 +280,77 @@ describe("Pi bridge", () => {
     await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
   });
 
+  it("delivers batch cancellation to in-flight diagnostics queries", async () => {
+    const root = await workspace();
+    const agentDir = join(root, "agent");
+    await mkdir(agentDir, { recursive: true });
+    await writeFile(
+      join(agentDir, "lsp.json"),
+      JSON.stringify({
+        servers: {
+          typescript: {
+            command: [process.execPath, fakeServer],
+            env: {
+              FAKE_CAPS: JSON.stringify({ diagnosticProvider: {} }),
+              FAKE_REQUEST_DELAY_MS: "5000",
+            },
+          },
+        },
+      }),
+    );
+    const host = mockHost();
+    createLspExtension({ agentDir })(host.pi);
+    const ctx = context(root);
+    await emit(host, "session_start", { type: "session_start", reason: "startup" }, ctx);
+    const toggle = host.commands.get("lsp");
+    if (toggle === undefined) throw new Error("missing command");
+    await toggle("on", ctx);
+    const tool = host.tools.get("lsp");
+    if (tool === undefined) throw new Error("missing tool");
+    await tool.execute(
+      "id-query",
+      { action: "document_symbols", file: "src/main.ts" },
+      undefined,
+      undefined,
+      context(root) as unknown as ExtensionToolContext,
+    );
+    const handler = host.handlers.get("tool_result")?.[0];
+    if (handler === undefined) throw new Error("missing tool_result handler");
+    await handler(
+      {
+        type: "tool_result",
+        toolName: "hashline",
+        toolCallId: "call-1",
+        input: {},
+        content: [{ type: "text", text: "edit applied" }],
+        structuredContent: { keep: true },
+        isError: false,
+        details: {
+          version: 1,
+          status: "success",
+          files: [{ path: "src/main.ts", operation: "update", status: "success" }],
+        },
+      },
+      ctx,
+    );
+    await vi.waitFor(
+      async () => {
+        const status = await tool.execute(
+          "id-status",
+          { action: "status" },
+          undefined,
+          undefined,
+          context(root) as unknown as ExtensionToolContext,
+        );
+        const first = status.content[0];
+        const text = first !== undefined && "text" in first && typeof first.text === "string" ? first.text : "";
+        expect(text).toContain("leases=0");
+      },
+      { timeout: 1_500, interval: 50 },
+    );
+    await emit(host, "session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
   it("surfaces cursor and truncation to the model", async () => {
     const root = await workspace();
     const agentDir = join(root, "agent");

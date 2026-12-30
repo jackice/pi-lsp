@@ -460,6 +460,27 @@ describe("ServerManager", () => {
     expect(Date.now() - started).toBeLessThan(5_000);
   });
 
+  it("continues cleanup when a stop hook throws synchronously", async () => {
+    const root = await tempDir();
+    const instance = manager(root);
+    const result = await instance.acquire(request(root));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const pid = result.lease.server.pid;
+    let nextRan = false;
+    result.lease.server.beforeStop.add(() => {
+      throw new Error("hook failed");
+    });
+    result.lease.server.beforeStop.add(() => {
+      nextRan = true;
+    });
+    result.lease.release();
+    await instance.dispose();
+    expect(nextRan).toBe(true);
+    expect(alive(pid)).toBe(false);
+    expect(instance.status()).toEqual([]);
+  });
+
   it("returns E_BUSY when all active servers hold leases", async () => {
     const root = await tempDir();
     const other = await tempDir();

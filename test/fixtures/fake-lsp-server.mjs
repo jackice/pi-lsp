@@ -170,15 +170,15 @@ function handle(message) {
     }
     if (message.method === "textDocument/diagnostic") {
       const resultId = process.env.FAKE_RESULT_ID;
+      let result;
       if (resultId !== undefined && message.params.previousResultId === resultId) {
-        write({ jsonrpc: "2.0", id: message.id, result: { kind: "unchanged", resultId } });
-        return;
+        result = { kind: "unchanged", resultId };
+      } else {
+        result = { kind: "full", items: envResult("FAKE_DIAGNOSTICS") ?? [], resultId };
       }
-      write({
-        jsonrpc: "2.0",
-        id: message.id,
-        result: { kind: "full", items: envResult("FAKE_DIAGNOSTICS") ?? [], resultId },
-      });
+      const delayMs = Number(process.env.FAKE_REQUEST_DELAY_MS ?? 0);
+      if (delayMs > 0) setTimeout(() => write({ jsonrpc: "2.0", id: message.id, result }), delayMs);
+      else write({ jsonrpc: "2.0", id: message.id, result });
       return;
     }
     if (message.method === "test/crash") {

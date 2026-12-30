@@ -243,7 +243,7 @@ class Bridge {
         enabled: true,
         manager,
         query,
-        batcher: new MutationBatcher((paths) => this.inspect(paths)),
+        batcher: new MutationBatcher((paths, signal) => this.inspect(paths, signal)),
         abort: new AbortController(),
         config: config.config,
         trusted: ctx.isProjectTrusted(),
@@ -397,14 +397,17 @@ class Bridge {
     };
   }
 
-  private async inspect(paths: readonly string[]): Promise<string | undefined> {
+  private async inspect(paths: readonly string[], batchSignal?: AbortSignal): Promise<string | undefined> {
     const owner = this.owner;
-    if (owner === undefined || !owner.enabled) return undefined;
+    if (owner === undefined || !owner.enabled || isAborted(batchSignal)) return undefined;
     const statuses = owner.manager.status().filter((status) => status.state === "READY");
     if (statuses.length === 0) return undefined;
+    const signal = batchSignal === undefined ? owner.abort.signal : AbortSignal.any([owner.abort.signal, batchSignal]);
     const parts: string[] = [];
     for (const rawPath of paths) {
+      if (isAborted(batchSignal)) return undefined;
       const canonical = await canonicalize(rawPath.startsWith("/") ? rawPath : join(owner.worktreeRoot, rawPath));
+      if (isAborted(batchSignal)) return undefined;
       if (canonical === undefined || !isInside(canonical, owner.worktreeRoot)) continue;
       const language = detectLanguage(canonical);
       if (language === undefined) continue;
@@ -419,9 +422,10 @@ class Bridge {
           agentDir: this.agentDir(),
           config: owner.config,
           trusted: owner.trusted,
-          signal: owner.abort.signal,
+          signal,
         },
       );
+      if (isAborted(batchSignal)) return undefined;
       if (result.freshness === "fresh" && (result.status === "ok" || result.status === "partial")) {
         parts.push(this.describeDelta(file, result));
       }
@@ -512,6 +516,10 @@ class Bridge {
     );
     return run;
   }
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
 }
 
 function validateInput(input: LspToolInput): string | undefined {

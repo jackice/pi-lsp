@@ -142,6 +142,67 @@ describe("MutationBatcher", () => {
     expect(maxActive).toBe(1);
   });
 
+  it("keeps a single active inspector after a batch deadline expires", async () => {
+    vi.useFakeTimers();
+    let active = 0;
+    let maxActive = 0;
+    let aborted = false;
+    const gates: Array<{ resolve: () => void; promise: Promise<void> }> = [];
+    const batcher = new MutationBatcher(
+      async (paths, signal) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        signal.addEventListener("abort", () => {
+          aborted = true;
+        });
+        const gate = Promise.withResolvers<void>();
+        gates.push(gate);
+        await gate.promise;
+        active -= 1;
+        return paths.join(",");
+      },
+      { debounceMs: 10, deadlineMs: 50 },
+    );
+    const first = batcher.register(["a.ts"]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(gates).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(40);
+    await expect(first).resolves.toBeUndefined();
+    expect(aborted).toBe(true);
+    const second = batcher.register(["b.ts"]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(gates).toHaveLength(1);
+    expect(maxActive).toBe(1);
+    gates[0]?.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gates).toHaveLength(2);
+    gates[1]?.resolve();
+    await expect(second).resolves.toBe("b.ts");
+    expect(maxActive).toBe(1);
+  });
+
+  it("resolves a pending batch at its own deadline while the active inspector is stuck", async () => {
+    vi.useFakeTimers();
+    const stuck = Promise.withResolvers<void>();
+    const batcher = new MutationBatcher(
+      async () => {
+        await stuck.promise;
+        return "stuck";
+      },
+      { debounceMs: 10, deadlineMs: 30 },
+    );
+    const first = batcher.register(["a.ts"]);
+    await vi.advanceTimersByTimeAsync(10);
+    const second = batcher.register(["b.ts"]);
+    expect(second).toBeDefined();
+    await vi.advanceTimersByTimeAsync(30);
+    await expect(first).resolves.toBeUndefined();
+    if (second !== undefined) await expect(second).resolves.toBeUndefined();
+    stuck.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    batcher.dispose();
+  });
+
   it("aborts the active inspector and resolves waiters on dispose", async () => {
     vi.useFakeTimers();
     let aborted = false;

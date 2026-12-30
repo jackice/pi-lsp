@@ -202,6 +202,7 @@ export class DiagnosticStore {
       return { accepted: false, reason: "unverified result does not overwrite fresh" };
     }
     this.store(params.uri, parsed.valid, freshness, "push", undefined, tracked.version, tracked.hash, parsed.invalid);
+    this.resultIds.delete(params.uri);
     return { accepted: true, freshness };
   }
 
@@ -209,21 +210,32 @@ export class DiagnosticStore {
     if (this.pullProvider === undefined) {
       return { ok: false, status: "unsupported", message: "server has no diagnostic provider" };
     }
+    const deadline = this.now() + request.timeoutMs;
     const cached = this.resultIds.get(request.uri);
     const current = this.records.get(request.uri);
     const canReuse =
       cached !== undefined &&
+      current !== undefined &&
+      current.source === "pull" &&
+      current.freshness === "fresh" &&
+      !current.truncated &&
+      current.invalid === 0 &&
+      current.resultId === cached.resultId &&
       cached.version === request.version &&
       cached.hash === request.hash &&
-      current !== undefined &&
-      current.freshness !== "pending";
-    const first = await this.requestPull(request, canReuse ? cached.resultId : undefined);
+      current.version === request.version &&
+      current.hash === request.hash;
+    const first = await this.requestPull(
+      request,
+      canReuse ? cached?.resultId : undefined,
+      deadline,
+    );
     if (!first.ok) return first;
     if (first.kind === "unchanged") {
       if (!canReuse) return { ok: false, status: "protocol", message: PULL_UNCHANGED_RETRY_REASON };
       const record = this.records.get(request.uri);
       if (record === undefined || record.version !== request.version || record.hash !== request.hash) {
-        const retried = await this.requestPull(request, undefined);
+        const retried = await this.requestPull(request, undefined, deadline);
         if (!retried.ok) return retried;
         if (retried.kind === "unchanged") {
           return { ok: false, status: "protocol", message: PULL_UNCHANGED_RETRY_REASON };
@@ -238,11 +250,16 @@ export class DiagnosticStore {
   private async requestPull(
     request: PullRequest,
     previousResultId: string | undefined,
+    deadline: number,
   ): Promise<
     | { ok: true; kind: "full"; items: unknown[]; resultId: string | undefined }
     | { ok: true; kind: "unchanged" }
     | { ok: false; status: "timeout" | "cancelled" | "error" | "protocol"; message: string }
   > {
+    const remaining = deadline - this.now();
+    if (remaining <= 0) {
+      return { ok: false, status: "timeout", message: "diagnostic pull timed out" };
+    }
     try {
       const response = await this.client.request<unknown>(
         "textDocument/diagnostic",
@@ -250,7 +267,7 @@ export class DiagnosticStore {
           textDocument: { uri: request.uri },
           ...(previousResultId === undefined ? {} : { previousResultId }),
         },
-        { timeoutMs: request.timeoutMs, signal: request.signal },
+        { timeoutMs: remaining, signal: request.signal },
       );
       if (!isRecord(response)) return { ok: false, status: "protocol", message: "invalid diagnostic response" };
       const kind = response.kind;
@@ -272,13 +289,13 @@ export class DiagnosticStore {
   private commitPull(request: PullRequest, items: unknown[], resultId: string | undefined): PullOutcome {
     const parsed = parseDiagnostics(items);
     this.store(request.uri, parsed.valid, "fresh", "pull", resultId, request.version, request.hash, parsed.invalid);
-    if (resultId !== undefined) {
+    const record = this.records.get(request.uri);
+    if (record === undefined) return { ok: false, status: "error", message: "diagnostic record missing" };
+    if (resultId !== undefined && !record.truncated && record.invalid === 0) {
       this.resultIds.set(request.uri, { resultId, uri: request.uri, version: request.version, hash: request.hash });
     } else {
       this.resultIds.delete(request.uri);
     }
-    const record = this.records.get(request.uri);
-    if (record === undefined) return { ok: false, status: "error", message: "diagnostic record missing" };
     return { ok: true, record, unchanged: false };
   }
 

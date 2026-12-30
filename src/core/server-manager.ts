@@ -668,7 +668,9 @@ export class ServerManager {
   private async runStopHooks(instance: Instance): Promise<void> {
     for (const hook of instance.beforeStop) {
       await Promise.race([
-        Promise.resolve(hook()).catch(() => undefined),
+        Promise.resolve()
+          .then(() => hook())
+          .catch(() => undefined),
         delay(2_000).then(() => undefined),
       ]);
     }

@@ -46,9 +46,18 @@ export interface BatchOptions {
 interface PendingBatch {
   paths: Set<string>;
   startedAt: number;
+  flushAt: number;
+  deadlineAt: number;
   promise: Promise<string | undefined>;
   resolve: (value: string | undefined) => void;
-  timer: NodeJS.Timeout;
+  timer: NodeJS.Timeout | undefined;
+  deadlineTimer: NodeJS.Timeout | undefined;
+  settled: boolean;
+}
+
+interface ActiveBatch {
+  batch: PendingBatch;
+  controller: AbortController;
 }
 
 export type Inspector = (paths: string[], signal: AbortSignal) => Promise<string | undefined>;
@@ -60,9 +69,7 @@ export class MutationBatcher {
   private readonly deadlineMs: number;
   private readonly maxFiles: number;
   private pending: PendingBatch | undefined;
-  private active: Promise<void> | undefined;
-  private activeController: AbortController | undefined;
-  private activePending: PendingBatch | undefined;
+  private active: ActiveBatch | undefined;
   private disposed = false;
 
   constructor(inspector: Inspector, options: BatchOptions = {}) {
@@ -78,16 +85,32 @@ export class MutationBatcher {
     if (this.pending === undefined) {
       const deferred = Promise.withResolvers<string | undefined>();
       const startedAt = Date.now();
-      const timer = setTimeout(() => void this.flush(), this.debounceMs);
+      const batch: PendingBatch = {
+        paths: new Set(paths),
+        startedAt,
+        flushAt: startedAt + this.debounceMs,
+        deadlineAt: startedAt + this.deadlineMs,
+        promise: deferred.promise,
+        resolve: deferred.resolve,
+        timer: undefined,
+        deadlineTimer: undefined,
+        settled: false,
+      };
+      const timer = setTimeout(() => this.startPending(), this.debounceMs);
       timer.unref();
-      this.pending = { paths: new Set(paths), startedAt, promise: deferred.promise, resolve: deferred.resolve, timer };
+      batch.timer = timer;
+      const deadlineTimer = setTimeout(() => this.onDeadline(batch), this.deadlineMs);
+      deadlineTimer.unref();
+      batch.deadlineTimer = deadlineTimer;
+      this.pending = batch;
       return deferred.promise;
     }
     for (const path of paths) this.pending.paths.add(path);
-    const remaining = this.pending.startedAt + this.deadlineMs - Date.now();
-    if (remaining <= this.debounceMs) {
-      clearTimeout(this.pending.timer);
-      const timer = setTimeout(() => void this.flush(), Math.max(0, remaining));
+    const remaining = this.pending.deadlineAt - Date.now();
+    if (remaining <= this.debounceMs && this.pending.deadlineAt < this.pending.flushAt) {
+      this.pending.flushAt = this.pending.deadlineAt;
+      if (this.pending.timer !== undefined) clearTimeout(this.pending.timer);
+      const timer = setTimeout(() => this.startPending(), Math.max(0, remaining));
       timer.unref();
       this.pending.timer = timer;
     }
@@ -95,79 +118,80 @@ export class MutationBatcher {
   }
 
   async flush(): Promise<void> {
-    if (this.disposed || this.active !== undefined) return;
-    const pending = this.pending;
-    if (pending === undefined) return;
+    this.startPending();
+  }
+
+  private startPending(): void {
+    if (this.disposed) return;
+    const batch = this.pending;
+    if (batch === undefined) return;
+    if (Date.now() < batch.flushAt) return;
+    if (this.active !== undefined) return;
     this.pending = undefined;
-    clearTimeout(pending.timer);
-    const paths = [...pending.paths].slice(0, this.maxFiles);
-    const remaining = Math.max(0, pending.startedAt + this.deadlineMs - Date.now());
+    if (batch.timer !== undefined) {
+      clearTimeout(batch.timer);
+      batch.timer = undefined;
+    }
+    this.runBatch(batch);
+  }
+
+  private runBatch(batch: PendingBatch): void {
     const controller = new AbortController();
-    const deadline = Promise.withResolvers<void>();
-    const timer = setTimeout(() => deadline.resolve(), remaining);
-    timer.unref();
-    const aborted = Promise.withResolvers<void>();
-    const onAbort = (): void => aborted.resolve();
-    controller.signal.addEventListener("abort", onAbort, { once: true });
-    this.activeController = controller;
-    this.activePending = pending;
-    const active = (async () => {
+    const active: ActiveBatch = { batch, controller };
+    this.active = active;
+    const paths = [...batch.paths].slice(0, this.maxFiles);
+    void (async () => {
       let text: string | undefined;
       try {
-        text = await Promise.race([
-          this.inspector(paths, controller.signal),
-          deadline.promise.then(() => undefined),
-          aborted.promise.then(() => undefined),
-        ]);
+        text = await this.inspector(paths, controller.signal);
       } catch {
         text = undefined;
       }
-      pending.resolve(text);
-    })();
-    this.active = active;
-    try {
-      await active;
-    } finally {
-      clearTimeout(timer);
-      controller.signal.removeEventListener("abort", onAbort);
+      if (!controller.signal.aborted) settleBatch(batch, text);
       if (this.active === active) this.active = undefined;
-      if (this.activeController === controller) this.activeController = undefined;
-      if (this.activePending === pending) this.activePending = undefined;
-      this.schedulePending();
-    }
+      this.startPending();
+    })();
   }
 
-  private schedulePending(): void {
-    if (this.disposed || this.active !== undefined || this.pending === undefined) return;
-    const next = this.pending;
-    clearTimeout(next.timer);
-    const due = Math.max(
-      0,
-      Math.min(next.startedAt + this.debounceMs, next.startedAt + this.deadlineMs) - Date.now(),
-    );
-    if (due === 0) {
-      void this.flush();
+  private onDeadline(batch: PendingBatch): void {
+    if (batch.settled) return;
+    if (this.pending === batch) {
+      this.pending = undefined;
+      settleBatch(batch, undefined);
       return;
     }
-    const timer = setTimeout(() => void this.flush(), due);
-    timer.unref();
-    next.timer = timer;
+    if (this.active?.batch === batch) {
+      this.active.controller.abort();
+      settleBatch(batch, undefined);
+    }
   }
 
   dispose(): void {
     this.disposed = true;
     if (this.pending !== undefined) {
-      clearTimeout(this.pending.timer);
-      this.pending.resolve(undefined);
+      const pending = this.pending;
       this.pending = undefined;
+      settleBatch(pending, undefined);
     }
-    if (this.activePending !== undefined) {
-      this.activePending.resolve(undefined);
-      this.activePending = undefined;
+    if (this.active !== undefined) {
+      this.active.controller.abort();
+      settleBatch(this.active.batch, undefined);
     }
-    this.activeController?.abort();
-    this.activeController = undefined;
   }
+}
+
+function settleBatch(batch: PendingBatch, text: string | undefined): void {
+  if (batch.settled) return;
+  batch.settled = true;
+  if (batch.timer !== undefined) {
+    clearTimeout(batch.timer);
+    batch.timer = undefined;
+  }
+  if (batch.deadlineTimer !== undefined) {
+    clearTimeout(batch.deadlineTimer);
+    batch.deadlineTimer = undefined;
+  }
+  batch.resolve(text);
 }
 
 function readString(value: Record<string, unknown>, key: string): string | undefined {

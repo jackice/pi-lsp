@@ -181,6 +181,136 @@ describe("DiagnosticStore pull", () => {
     expect(diagnostics.get("file:///a.ts")).toMatchObject({ invalid: 1 });
   });
 
+  it("does not cache a resultId for pull results with invalid entries", async () => {
+    const { client: fake, calls } = client([
+      { kind: "full", items: [diagnostic, { message: "broken" }], resultId: "r1" },
+      { kind: "full", items: [diagnostic], resultId: "r2" },
+    ]);
+    const diagnostics = store(fake, { diagnosticProvider: {} });
+    const first = await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    expect(first.ok).toBe(true);
+    const second = await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    expect(second.ok).toBe(true);
+    expect(calls[1]?.params).not.toHaveProperty("previousResultId");
+  });
+
+  it("does not cache a resultId for truncated pull results", async () => {
+    const { client: fake, calls } = client([
+      {
+        kind: "full",
+        items: [
+          {
+            range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } },
+            severity: 1,
+            message: "x".repeat(100),
+          },
+        ],
+        resultId: "r1",
+      },
+      { kind: "full", items: [diagnostic], resultId: "r2" },
+    ]);
+    const diagnostics = new DiagnosticStore({
+      client: fake,
+      generation: 1,
+      capabilities: { diagnosticProvider: {} },
+      isTracked: (uri) => tracked.get(uri),
+      limits: { maxBytesPerUri: 10 },
+    });
+    const first = await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    expect(first.ok).toBe(true);
+    expect(diagnostics.get("file:///a.ts")?.truncated).toBe(true);
+    await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    expect(calls[1]?.params).not.toHaveProperty("previousResultId");
+  });
+
+  it("does not reuse a cached resultId after a push replaces the pull record", async () => {
+    const trackedNow = new Map([["file:///a.ts", { version: 2, hash: "h2" }]]);
+    const { client: fake, calls } = client([
+      { kind: "full", items: [diagnostic], resultId: "r1" },
+      { kind: "full", items: [diagnostic], resultId: "r2" },
+    ]);
+    const diagnostics = new DiagnosticStore({
+      client: fake,
+      generation: 1,
+      capabilities: { diagnosticProvider: {} },
+      isTracked: (uri) => trackedNow.get(uri),
+    });
+    await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    diagnostics.acceptPush({ uri: "file:///a.ts", version: 2, diagnostics: [] });
+    await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    expect(calls[1]?.params).not.toHaveProperty("previousResultId");
+  });
+
+  it("shares one absolute deadline across unchanged retries", async () => {
+    let now = 0;
+    const calls: Array<{ timeoutMs: number | undefined; previousResultId: string | undefined }> = [];
+    let storeRef: DiagnosticStore | undefined;
+    const responses: unknown[] = [
+      { kind: "full", items: [diagnostic], resultId: "r1" },
+      { kind: "unchanged" },
+      { kind: "full", items: [diagnostic], resultId: "r2" },
+    ];
+    const fake: DiagnosticClient = {
+      request: async <R>(_method: string, params: unknown, options?: { timeoutMs?: number }): Promise<R> => {
+        calls.push({
+          timeoutMs: options?.timeoutMs,
+          previousResultId: (params as { previousResultId?: string }).previousResultId,
+        });
+        if (calls.length === 1) now += 100;
+        if (calls.length === 2) {
+          now += 400;
+          storeRef?.invalidate("file:///a.ts");
+        }
+        return responses.shift() as R;
+      },
+    };
+    const diagnostics = new DiagnosticStore({
+      client: fake,
+      generation: 1,
+      capabilities: { diagnosticProvider: {} },
+      isTracked: (uri) => tracked.get(uri),
+      now: () => now,
+    });
+    storeRef = diagnostics;
+    await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    const second = await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    expect(second.ok).toBe(true);
+    expect(calls[1]).toEqual({ timeoutMs: 1_000, previousResultId: "r1" });
+    expect(calls[2]).toEqual({ timeoutMs: 600, previousResultId: undefined });
+  });
+
+  it("returns timeout when the pull retry budget is exhausted", async () => {
+    let now = 0;
+    const calls: number[] = [];
+    let storeRef: DiagnosticStore | undefined;
+    const responses: unknown[] = [
+      { kind: "full", items: [diagnostic], resultId: "r1" },
+      { kind: "unchanged" },
+    ];
+    const fake: DiagnosticClient = {
+      request: async <R>(_method: string, _params: unknown, options?: { timeoutMs?: number }): Promise<R> => {
+        calls.push(options?.timeoutMs ?? -1);
+        if (calls.length === 2) {
+          now += 1_000;
+          storeRef?.invalidate("file:///a.ts");
+        }
+        return responses.shift() as R;
+      },
+    };
+    const diagnostics = new DiagnosticStore({
+      client: fake,
+      generation: 1,
+      capabilities: { diagnosticProvider: {} },
+      isTracked: (uri) => tracked.get(uri),
+      now: () => now,
+    });
+    storeRef = diagnostics;
+    await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    const second = await diagnostics.pull({ uri: "file:///a.ts", version: 2, hash: "h2", timeoutMs: 1_000 });
+    expect(second).toMatchObject({ ok: false, status: "timeout" });
+    expect(calls).toHaveLength(2);
+  });
+
   it("reuses resultId only for the same version and hash", async () => {
     const { client: fake, calls } = client([
       { kind: "full", items: [diagnostic], resultId: "r1" },
