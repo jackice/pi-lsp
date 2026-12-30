@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6 (2026-12-30)
+
+- Show the tool message instead of an empty rich-UI panel when `status` has no running servers or a query returns no results, and keep diagnostics freshness and warnings visible in that message.
+
 ## 0.2.5 (2026-12-30)
 
 - Report that LSP is enabled and servers start lazily when `status` finds no running servers, and list the actions that require `file` in the tool schema so the model does not treat a missing server as a disabled tool.
